@@ -15,7 +15,7 @@
 //!   igaudit linkedin-login           one-time LinkedIn sign-in (needs an approved app)
 //!   igaudit linkedin [YYYY-MM]       LinkedIn month via API → reports/linkedin/YYYY-MM.json
 //!   igaudit update-now               month-to-date for all connected platforms
-//!   igaudit ai                       list AI connections (connect them in the app: Studio → AI)
+//!   igaudit ai                       list AI connections (connect them in the app: Settings → AI connections)
 //!   igaudit serve [--port 8000]      dashboard at http://localhost:8000
 //!   igaudit export                   write web/data.json for static hosting
 //!

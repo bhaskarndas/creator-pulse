@@ -233,8 +233,7 @@
 
   function tabs(name) {
     for (const b of document.querySelectorAll('#st-tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
-    for (const t of ['write', 'tools', 'voice', 'ai']) $('#st-' + t).hidden = t !== name;
-    if (name === 'ai' && window.aiCardsShow) window.aiCardsShow();
+    for (const t of ['write', 'tools', 'voice']) $('#st-' + t).hidden = t !== name;
   }
 
   window.studioShow = async () => {

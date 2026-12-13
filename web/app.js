@@ -18,7 +18,7 @@ function applyTheme() {
 }
 applyTheme();
 function settingsSetup() {
-  $('#settings-open').onclick = () => { applyTheme(); $('#settings-dlg').showModal(); };
+  $('#settings-open').onclick = () => { location.hash = '#settings'; };
   for (const b of document.querySelectorAll('#theme-pick button')) b.onclick = () => {
     try { localStorage.setItem('cpTheme', b.dataset.theme); } catch (_) {}
     applyTheme(); showPage(page, true);
@@ -583,7 +583,7 @@ function linkedin() {
 }
 
 // ---------- pages ----------
-const PAGES = ['overview', 'instagram', 'youtube', 'linkedin', 'studio'];
+const PAGES = ['overview', 'instagram', 'youtube', 'linkedin', 'studio', 'settings'];
 let page = 'overview';
 function showPage(name, keepScroll) {
   page = PAGES.includes(name) ? name : 'overview';
@@ -596,6 +596,7 @@ function showPage(name, keepScroll) {
   if (page === 'youtube') youtube();
   if (page === 'linkedin') linkedin();
   if (page === 'studio' && window.studioShow) window.studioShow();
+  if (page === 'settings') { applyTheme(); if (window.aiCardsShow) window.aiCardsShow(); }
   if (!keepScroll) window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', () => showPage(location.hash.slice(1)));

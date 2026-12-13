@@ -18,7 +18,7 @@ async function aiSelect(sel) {
   const on = AI.providers.filter((p) => p.connected);
   const def = on.find((p) => p.default);
   const keep = sel.value;
-  sel.replaceChildren(new Option(def ? `Default · ${def.name}` : 'No AI connected — Studio → AI', ''),
+  sel.replaceChildren(new Option(def ? `Default · ${def.name}` : 'No AI connected — Settings → AI connections', ''),
     ...on.filter((p) => !p.default).map((p) => new Option(p.name + (p.model ? ' · ' + p.model : ''), p.id)));
   if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
 }

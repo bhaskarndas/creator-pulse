@@ -323,12 +323,12 @@ pub async fn complete(dir: &Path, provider: Option<&str>, system: &str, user: &s
     let s = Settings::load(dir)?;
     let id = match provider.filter(|p| !p.is_empty()) {
         Some(p) => p.to_string(),
-        None => default_id(&s).ok_or_else(|| anyhow!("No AI connected yet. Open Studio → AI tab and connect one (Claude, ChatGPT, Gemini, a local Ollama model…)."))?,
+        None => default_id(&s).ok_or_else(|| anyhow!("No AI connected yet. Open Settings → AI connections and connect one (Claude, ChatGPT, Gemini, a local Ollama model…)."))?,
     };
     let p = find(&s, &id)?;
-    if !connected(&s, &p) { bail!("{} isn't connected — open Studio → AI tab.", p.name); }
+    if !connected(&s, &p) { bail!("{} isn't connected — open Settings → AI connections.", p.name); }
     let model = model_of(&s, &p).or_else(|| if p.id == "anthropic" { Some("claude-sonnet-5-5".into()) } else { None })
-        .ok_or_else(|| anyhow!("Pick a model for {} in Studio → AI tab.", p.name))?;
+        .ok_or_else(|| anyhow!("Pick a model for {} in Settings → AI connections.", p.name))?;
     let base = base_of(&s, &p);
     let key = key_of(&s, &p);
     let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(300)).build()?;

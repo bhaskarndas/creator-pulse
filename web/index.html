@@ -45,6 +45,8 @@
   <span class="soon"><span class="ico">f</span>Facebook</span>
   <span class="soon"><span class="ico">𝕏</span>X</span>
   <span class="soon"><span class="ico">@</span>Threads</span>
+  <div class="side-sep"></div>
+  <a href="#settings" data-page="settings"><span class="ico">⚙</span>Settings</a>
 </nav>
 
 <div class="pages">
@@ -144,6 +146,27 @@
   </section>
 </main>
 
+<main class="page" id="page-settings" hidden>
+  <div class="page-head"><h2 class="page-title">Settings</h2></div>
+  <section class="card set-card">
+    <div class="set-row">
+      <div><b>Appearance</b><span class="muted">Light, dark, or follow your Mac.</span></div>
+      <div class="theme-pick" id="theme-pick" role="group" aria-label="Theme">
+        <button type="button" data-theme="light">☀ Light</button>
+        <button type="button" data-theme="dark">☾ Dark</button>
+        <button type="button" data-theme="system">System</button>
+      </div>
+    </div>
+  </section>
+  <h2 class="section-title" id="ai-connections">AI connections</h2>
+
+    <p class="muted">Connect any AI: sign in where the provider offers it, paste an API key for the rest, or point at a model running on this Mac. Anything not listed? <b>Add your own</b> — any endpoint that speaks the OpenAI, Anthropic or Gemini API. Keys stay in <code>.env</code> on this Mac and are never shown again. The default AI runs Ask, Analyse now and the Studio writers; you can switch per draft.</p>
+    <div class="ai-bar">
+      <input id="ai-search" type="search" placeholder="Search AIs — e.g. Claude, Llama, Azure" aria-label="Search AIs">
+      <button class="btn" id="ai-add-open" type="button">＋ Add your own AI</button>
+    </div>
+    <div id="ai-grid"></div>
+  </main>
 <main class="page" id="page-linkedin" hidden>
   <div class="page-head">
     <h2 class="page-title">LinkedIn <span class="muted" id="li-account"></span></h2>
@@ -188,12 +211,11 @@
       <button type="button" role="tab" data-tab="write" aria-selected="true">Write</button>
       <button type="button" role="tab" data-tab="tools" aria-selected="false">Tools</button>
       <button type="button" role="tab" data-tab="voice" aria-selected="false">Voice</button>
-      <button type="button" role="tab" data-tab="ai" aria-selected="false">AI</button>
     </div>
   </div>
 
   <section class="st-tab" id="st-write">
-    <p class="muted">Pick what to make. Claude writes it from your real numbers and your voice, then Creator Pulse scores the hooks and strips the AI tells offline.</p>
+    <p class="muted">Pick what to make. Your AI writes it from your real numbers and your voice, then Creator Pulse scores the hooks and strips the AI tells offline.</p>
     <div class="st-writers" id="st-writers" role="radiogroup" aria-label="What to make"></div>
     <div class="card st-form">
       <div class="st-row">
@@ -201,7 +223,7 @@
         <label>AI <select id="st-provider"></select></label>
         <span class="muted" id="st-voice-note"></span>
       </div>
-      <textarea id="st-brief" rows="4" placeholder="Your idea, or paste what Claude should work from (comments, a transcript, a post). Leave blank to let your data pick the topic."></textarea>
+      <textarea id="st-brief" rows="4" placeholder="Your idea, or paste what the AI should work from (comments, a transcript, a post). Leave blank to let your data pick the topic."></textarea>
       <div class="ask-row"><button class="btn" id="st-go" type="button">✦ Write</button><span class="muted" id="st-status"></span></div>
     </div>
     <div class="st-result" id="st-result" hidden>
@@ -231,15 +253,6 @@
       <div class="ask-row"><button class="btn" id="st-tool-go" type="button">Run</button><span class="muted" id="st-tool-status"></span></div>
     </div>
     <div id="st-tool-out"></div>
-  </section>
-
-  <section class="st-tab" id="st-ai" hidden>
-    <p class="muted">Connect any AI: sign in where the provider offers it, paste an API key for the rest, or point at a model running on this Mac. Anything not listed? <b>Add your own</b> — any endpoint that speaks the OpenAI, Anthropic or Gemini API. Keys stay in <code>.env</code> on this Mac and are never shown again. The default AI runs Ask, Analyse now and the Studio writers; you can switch per draft.</p>
-    <div class="ai-bar">
-      <input id="ai-search" type="search" placeholder="Search AIs — e.g. Claude, Llama, Azure" aria-label="Search AIs">
-      <button class="btn" id="ai-add-open" type="button">＋ Add your own AI</button>
-    </div>
-    <div id="ai-grid"></div>
   </section>
 
   <section class="st-tab" id="st-voice" hidden>
@@ -298,21 +311,10 @@
   <div class="ask-row"><button class="btn" id="ai-add-go" type="button">Add &amp; load models</button><span class="muted" id="ai-add-status"></span></div>
 </dialog>
 
-<dialog id="settings-dlg">
-  <form method="dialog" class="ask-head"><h2>Settings</h2><button class="x" aria-label="Close">✕</button></form>
-  <div class="set-row">
-    <div><b>Appearance</b><span class="muted">Light, dark, or follow your Mac.</span></div>
-    <div class="theme-pick" id="theme-pick" role="group" aria-label="Theme">
-      <button type="button" data-theme="light">☀ Light</button>
-      <button type="button" data-theme="dark">☾ Dark</button>
-      <button type="button" data-theme="system">System</button>
-    </div>
-  </div>
-</dialog>
 
 <dialog id="analyse-dlg">
   <form method="dialog" class="ask-head"><h2>In-depth analysis</h2><button class="x" aria-label="Close">✕</button></form>
-  <p class="muted">Fetches the last 90 days of Instagram posts for both handles, computes every metric in Rust, then asks your default AI (Studio → AI) for fresh recommendations. Takes 2–4 minutes.</p>
+  <p class="muted">Fetches the last 90 days of Instagram posts for both handles, computes every metric in Rust, then asks your default AI (Settings → AI connections) for fresh recommendations. Takes 2–4 minutes.</p>
   <pre class="answer" id="analyse-log"></pre>
   <div class="ask-row"><button class="btn" id="analyse-go" type="button">Start</button><span class="muted" id="analyse-status"></span></div>
 </dialog>
