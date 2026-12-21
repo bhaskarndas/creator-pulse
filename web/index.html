@@ -41,6 +41,7 @@
   <a href="#linkedin" data-page="linkedin"><span class="ico">in</span>LinkedIn</a>
   <div class="side-sep">Create</div>
   <a href="#studio" data-page="studio"><span class="ico">✎</span>Studio</a>
+  <a href="#trends" data-page="trends"><span class="ico">⚡</span>Trend Radar <span class="nav-badge" id="tr-badge" hidden></span></a>
   <div class="side-sep">Coming later</div>
   <span class="soon"><span class="ico">f</span>Facebook</span>
   <span class="soon"><span class="ico">𝕏</span>X</span>
@@ -146,6 +147,21 @@
   </section>
 </main>
 
+<main class="page" id="page-trends" hidden>
+  <div class="page-head">
+    <h2 class="page-title">Trend Radar <span class="muted" id="tr-when"></span></h2>
+    <div class="controls"><button class="btn" id="tr-scan" type="button">⚡ Scan now</button></div>
+  </div>
+  <p class="muted">Scans new research (PubMed, bioRxiv, medRxiv), clinical trials, world news, top Instagram and YouTube posts on longevity, and the wider web through your AI, then writes news flashes, rising trends and content ideas. Rescans by itself every 12 hours while the app is open.</p>
+  <div class="tr-filters" id="tr-filters" role="group" aria-label="Filter"></div>
+  <section class="tr-flashes" id="tr-flashes"></section>
+  <section class="grid">
+    <article class="card"><h2>Rising trends</h2><ul class="insights" id="tr-trends"></ul></article>
+    <article class="card"><h2>What's working for longevity creators</h2><ul class="insights" id="tr-patterns"></ul></article>
+    <article class="card wide"><h2>Content ideas from this week</h2><ul class="insights" id="tr-ideas"></ul></article>
+  </section>
+  <details class="card"><summary>Sources this scan</summary><ul class="insights" id="tr-sources"></ul></details>
+</main>
 <main class="page" id="page-settings" hidden>
   <div class="page-head"><h2 class="page-title">Settings</h2></div>
   <section class="card set-card">
@@ -322,6 +338,7 @@
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <script src="app.js"></script>
 <script src="ai.js"></script>
+<script src="trends.js"></script>
 <script src="studio.js"></script>
 </body>
 </html>

@@ -217,3 +217,22 @@ pub fn load(dir: &Path) -> Value {
     files.sort();
     json!({"configured": configured(dir), "months": files.iter().filter_map(|p| serde_json::from_str::<Value>(&fs::read_to_string(p).ok()?).ok()).collect::<Vec<_>>()})
 }
+
+/// Most-viewed recent videos for a search (trend radar). Costs ~101 quota units per call.
+pub async fn trending(dir: &Path, query: &str, days: i64, max: u32) -> Result<Vec<Value>> {
+    let s = Settings::load(dir)?;
+    let yt = Yt::new(&s).await?;
+    let after = (chrono::Utc::now() - chrono::Duration::days(days)).format("%Y-%m-%dT00:00:00Z").to_string();
+    let v = yt.get("https://www.googleapis.com/youtube/v3/search", &[
+        ("part", "snippet".into()), ("q", query.into()), ("type", "video".into()), ("order", "viewCount".into()),
+        ("publishedAfter", after), ("maxResults", max.to_string()), ("relevanceLanguage", "en".into())]).await?;
+    let ids: Vec<String> = v["items"].as_array().into_iter().flatten().filter_map(|i| i["id"]["videoId"].as_str().map(str::to_string)).collect();
+    if ids.is_empty() { return Ok(vec![]); }
+    let st = yt.get("https://www.googleapis.com/youtube/v3/videos", &[("part", "snippet,statistics".into()), ("id", ids.join(","))]).await?;
+    Ok(st["items"].as_array().into_iter().flatten().map(|i| json!({
+        "title": i["snippet"]["title"], "channel": i["snippet"]["channelTitle"], "published": i["snippet"]["publishedAt"],
+        "views": i["statistics"]["viewCount"].as_str().and_then(|x| x.parse::<f64>().ok()),
+        "likes": i["statistics"]["likeCount"].as_str().and_then(|x| x.parse::<f64>().ok()),
+        "url": format!("https://www.youtube.com/watch?v={}", i["id"].as_str().unwrap_or_default()),
+    })).collect())
+}

@@ -16,6 +16,7 @@
 //!   igaudit linkedin [YYYY-MM]       LinkedIn month via API → reports/linkedin/YYYY-MM.json
 //!   igaudit update-now               month-to-date for all connected platforms
 //!   igaudit ai                       list AI connections (connect them in the app: Settings → AI connections)
+//!   igaudit trends                   Trend Radar: scan research, news, trials and social for longevity trends
 //!   igaudit serve [--port 8000]      dashboard at http://localhost:8000
 //!   igaudit export                   write web/data.json for static hosting
 //!
@@ -68,6 +69,17 @@ async fn main() -> Result<()> {
                     p["model"].as_str().unwrap_or(""), if p["default"] == true { "  (default)" } else { "" });
             }
         }
+        "trends" => {
+            let v = igcore::trends::scan(&dir).await?;
+            for src in v["sources"].as_array().into_iter().flatten() {
+                println!("{} {:<24} {}", if src["ok"] == true { "✓" } else { "·" }, src["name"].as_str().unwrap_or(""),
+                    src["count"].as_u64().map(|c| format!("{c} items")).unwrap_or_else(|| src["error"].as_str().unwrap_or("").to_string()));
+            }
+            for f in v["analysis"]["flashes"].as_array().into_iter().flatten().take(10) {
+                println!("⚡ {}\n   {}", f["title"].as_str().unwrap_or(""), f["url"].as_str().unwrap_or(""));
+            }
+            if let Some(e) = v["analysis_error"].as_str() { println!("(no AI summary: {e})"); }
+        }
         "csv" => igcore::csv(&dir)?,
         "run-monthly" => {
             println!("=== {} ===", chrono_now());
@@ -101,7 +113,7 @@ async fn main() -> Result<()> {
             println!("Wrote {} — upload the web/ folder to any static host.", out.display());
         }
         "serve" => serve(dir, flag(&args, "--port").and_then(|p| p.parse().ok()).unwrap_or(8000)).await?,
-        _ => println!("{}", include_str!("main.rs").lines().skip(2).take(20).map(|l| l.trim_start_matches("//!")).collect::<Vec<_>>().join("\n")),
+        _ => println!("{}", include_str!("main.rs").lines().skip(2).take(21).map(|l| l.trim_start_matches("//!")).collect::<Vec<_>>().join("\n")),
     }
     Ok(())
 }
@@ -169,6 +181,17 @@ async fn studio_write(State(d): State<Dir>, Json(body): Json<Value>) -> impl Int
     }
 }
 
+async fn trends(State(d): State<Dir>) -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "no-store")], igcore::trends::load(&d).to_string())
+}
+
+async fn trends_scan(State(d): State<Dir>) -> impl IntoResponse {
+    match igcore::trends::scan(&d).await {
+        Ok(v) => Json(v),
+        Err(e) => Json(json!({"error": e.to_string()})),
+    }
+}
+
 async fn ai(State(d): State<Dir>, axum::extract::Path(action): axum::extract::Path<String>, Json(body): Json<Value>) -> impl IntoResponse {
     match igcore::ai::action(&d, &action, &body).await {
         Ok(v) => Json(v),
@@ -190,6 +213,8 @@ async fn serve(dir: PathBuf, port: u16) -> Result<()> {
         .route("/api/recommendations", get(recommendations))
         .route("/api/ask", post(ask))
         .route("/api/ai/:action", post(ai))
+        .route("/api/trends", get(trends))
+        .route("/api/trends/scan", post(trends_scan))
         .route("/api/analyse", post(analyse))
         .route("/api/update", post(update))
         .route("/api/youtube", get(youtube))

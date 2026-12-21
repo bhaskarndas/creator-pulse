@@ -197,3 +197,20 @@ dialog#settings-dlg::backdrop{background:rgba(11,19,32,.45)}
 .set-card{margin-bottom:22px}
 .set-card .set-row{border-top:0}
 #page-settings .section-title{margin-top:8px}
+
+/* Trend Radar */
+.nav-badge{margin-left:auto;background:var(--royal);color:#fff;border-radius:999px;font-size:11px;font-weight:700;padding:1px 7px}
+.tr-filters{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 12px}
+.tr-filters button{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--panel);color:var(--fg);border-radius:999px;padding:4px 12px;cursor:pointer}
+.tr-filters button[aria-pressed=true]{background:var(--navy);color:#fff;border-color:var(--navy)}
+.tr-flashes{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;margin-bottom:18px}
+.flash{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--royal);border-radius:var(--radius);padding:14px 16px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:6px}
+.flash.new{border-left-color:#f0b429}
+.flash h3{margin:0;font-size:15px;line-height:1.35}
+.flash .meta{display:flex;gap:6px;flex-wrap:wrap;font-size:11px}
+.flash .meta span{background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--muted)}
+.flash .meta .ev-weak{color:#8a5a00;border-color:#f0d9a8}
+.flash p{margin:0;font-size:14px}
+.flash .idea{font-size:13px;color:var(--muted)}
+.flash a{font-size:13px;color:var(--royal);font-weight:600;text-decoration:none;margin-top:auto}
+.toast.flash-toast .t-head{color:#b7791f}

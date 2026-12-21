@@ -583,7 +583,7 @@ function linkedin() {
 }
 
 // ---------- pages ----------
-const PAGES = ['overview', 'instagram', 'youtube', 'linkedin', 'studio', 'settings'];
+const PAGES = ['overview', 'instagram', 'youtube', 'linkedin', 'studio', 'trends', 'settings'];
 let page = 'overview';
 function showPage(name, keepScroll) {
   page = PAGES.includes(name) ? name : 'overview';
@@ -596,6 +596,7 @@ function showPage(name, keepScroll) {
   if (page === 'youtube') youtube();
   if (page === 'linkedin') linkedin();
   if (page === 'studio' && window.studioShow) window.studioShow();
+  if (page === 'trends' && window.trendsShow) window.trendsShow();
   if (page === 'settings') { applyTheme(); if (window.aiCardsShow) window.aiCardsShow(); }
   if (!keepScroll) window.scrollTo(0, 0);
 }
@@ -659,7 +660,7 @@ function overview() {
   RECS = await loadRecs();
   YT = await loadYT();
   LI = await loadLI();
-  settingsSetup(); askSetup(); tipsSetup(); reportsMenu(); analyseSetup(); updateSetup();
+  settingsSetup(); if (window.trendsSetup) window.trendsSetup(); askSetup(); tipsSetup(); reportsMenu(); analyseSetup(); updateSetup();
   if (!DATA.months.length) {
     document.querySelector('.ig-body').innerHTML = '<div class="empty">No reports yet. Run <code>./target/release/igaudit monthly</code> first.</div>';
     showPage(location.hash.slice(1) || 'overview');

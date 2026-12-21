@@ -70,6 +70,16 @@ async fn studio_write(writer: String, handle: Option<String>, brief: String, pro
 }
 
 #[tauri::command]
+fn get_trends() -> Value {
+    igcore::trends::load(&dir())
+}
+
+#[tauri::command]
+async fn trends_scan() -> Result<Value, String> {
+    igcore::trends::scan(&dir()).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn ai(action: String, args: Value) -> Result<Value, String> {
     igcore::ai::action(&dir(), &action, &args).await.map_err(|e| e.to_string())
 }
@@ -83,7 +93,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![get_reports, get_recommendations, ask, analyse, get_youtube, get_linkedin, update_now,
-            studio_info, studio_tool, studio_check, studio_write, studio_voice, ai])
+            studio_info, studio_tool, studio_check, studio_write, studio_voice, ai, get_trends, trends_scan])
         .run(tauri::generate_context!())
         .expect("error while running Creator Pulse");
 }

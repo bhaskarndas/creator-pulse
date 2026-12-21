@@ -1,0 +1,243 @@
+//! Trend Radar: an agent that scans open sources for what's new in longevity (and healthy homes)
+//! and what's working in longevity content, then has the connected AI turn it into news flashes,
+//! rising trends and content ideas. Output: reports/trends/latest.json (+ dated history).
+//!
+//! Sources (all free and open, nothing scraped against a site's terms):
+//! * PubMed (NCBI E-utilities)           — new papers
+//! * bioRxiv / medRxiv                   — preprints (flagged: not peer reviewed)
+//! * ClinicalTrials.gov v2               — trials recently started or updated
+//! * Google News RSS                     — world news
+//! * Instagram hashtag search (Graph API, your own token) — top posts on longevity hashtags
+//! * YouTube search (your sign-in)       — most-viewed recent longevity videos
+//! * Web-search AI (Perplexity, if connected) — the wider web, X and blogs, with sources
+//!
+//! X, Reddit and TikTok have no open access, so they are only reached through the web-search AI.
+//! Topics come from TRENDS_TOPICS in .env (comma-separated), with sensible defaults.
+
+use anyhow::Result;
+use chrono::{Duration, Utc};
+use regex::Regex;
+use serde_json::{json, Value};
+use std::{fs, path::Path};
+
+use crate::{ai, ist, Api, Settings};
+
+const DEFAULT_TOPICS: &str = "longevity,healthy aging,hallmarks of aging,senolytics,rapamycin,zone 2 training,VO2 max,epigenetic clock,healthspan,building biology,indoor air quality";
+const IG_TAGS: &[&str] = &["longevity", "healthyaging", "longevitytips", "biohacking", "healthyhome"];
+
+fn topics(s: &Settings) -> Vec<String> {
+    s.get("TRENDS_TOPICS").unwrap_or(DEFAULT_TOPICS).split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()
+}
+
+fn http() -> reqwest::Client {
+    reqwest::Client::builder().timeout(std::time::Duration::from_secs(25))
+        .user_agent("CreatorPulse/1.0 (trend radar; personal use)").build().unwrap()
+}
+
+fn item(kind: &str, source: &str, title: &str, url: &str, date: &str, extra: Value) -> Value {
+    json!({"kind": kind, "source": source, "title": title.trim(), "url": url, "date": date, "extra": extra})
+}
+
+// ---------------------------------------------------------------- sources
+
+async fn pubmed(t: &[String]) -> Result<Vec<Value>> {
+    let h = http();
+    let term = format!("({}) AND (\"last 7 days\"[dp])", t.iter().take(8).map(|x| format!("\"{x}\"[tiab]")).collect::<Vec<_>>().join(" OR "));
+    let ids: Value = h.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi")
+        .query(&[("db", "pubmed"), ("retmode", "json"), ("retmax", "25"), ("sort", "relevance"), ("term", term.as_str())])
+        .send().await?.json().await?;
+    let list: Vec<String> = ids["esearchresult"]["idlist"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
+    if list.is_empty() { return Ok(vec![]); }
+    let sum: Value = h.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi")
+        .query(&[("db", "pubmed"), ("retmode", "json"), ("id", list.join(",").as_str())]).send().await?.json().await?;
+    Ok(list.iter().filter_map(|id| {
+        let r = &sum["result"][id];
+        Some(item("research", "PubMed", r["title"].as_str()?, &format!("https://pubmed.ncbi.nlm.nih.gov/{id}/"),
+            r["pubdate"].as_str().unwrap_or(""), json!({"journal": r["fulljournalname"], "types": r["pubtype"]})))
+    }).collect())
+}
+
+async fn preprints(t: &[String]) -> Result<Vec<Value>> {
+    let h = http();
+    let to = Utc::now().date_naive();
+    let from = to - Duration::days(7);
+    let words: Vec<String> = t.iter().map(|x| x.to_lowercase()).collect();
+    let mut out = vec![];
+    for server in ["biorxiv", "medrxiv"] {
+        let v: Value = h.get(format!("https://api.biorxiv.org/details/{server}/{from}/{to}/0")).send().await?.json().await?;
+        for p in v["collection"].as_array().into_iter().flatten() {
+            let title = p["title"].as_str().unwrap_or_default();
+            let hay = format!("{} {}", title, p["abstract"].as_str().unwrap_or_default()).to_lowercase();
+            if words.iter().any(|w| hay.contains(w.as_str())) {
+                out.push(item("preprint", if server == "biorxiv" { "bioRxiv" } else { "medRxiv" }, title,
+                    &format!("https://doi.org/{}", p["doi"].as_str().unwrap_or_default()), p["date"].as_str().unwrap_or(""),
+                    json!({"category": p["category"], "note": "preprint, not peer reviewed"})));
+            }
+        }
+    }
+    out.truncate(20);
+    Ok(out)
+}
+
+async fn trials(t: &[String]) -> Result<Vec<Value>> {
+    let since = (Utc::now() - Duration::days(14)).format("%Y-%m-%d").to_string();
+    let term = t.iter().take(6).cloned().collect::<Vec<_>>().join(" OR ");
+    let v: Value = http().get("https://clinicaltrials.gov/api/v2/studies")
+        .query(&[("query.term", format!("({term}) AND AREA[LastUpdatePostDate]RANGE[{since},MAX]")), ("pageSize", "15".into()),
+                 ("sort", "LastUpdatePostDate:desc".into()), ("fields", "NCTId,BriefTitle,OverallStatus,LastUpdatePostDate,Phase".into())])
+        .send().await?.json().await?;
+    Ok(v["studies"].as_array().into_iter().flatten().filter_map(|s| {
+        let p = &s["protocolSection"];
+        let id = p["identificationModule"]["nctId"].as_str()?;
+        Some(item("trial", "ClinicalTrials.gov", p["identificationModule"]["briefTitle"].as_str()?, &format!("https://clinicaltrials.gov/study/{id}"),
+            p["statusModule"]["lastUpdatePostDateStruct"]["date"].as_str().unwrap_or(""),
+            json!({"status": p["statusModule"]["overallStatus"], "phase": p["designModule"]["phases"]})))
+    }).collect())
+}
+
+/// Pull <item> blocks out of an RSS feed (no XML crate needed for this shape).
+pub fn parse_rss(xml: &str, max: usize) -> Vec<(String, String, String, String)> {
+    let it = Regex::new(r"(?s)<item>(.*?)</item>").unwrap();
+    let tag = |b: &str, t: &str| Regex::new(&format!(r"(?s)<{t}[^>]*>(.*?)</{t}>")).unwrap().captures(b)
+        .map(|c| c[1].replace("<![CDATA[", "").replace("]]>", "").replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", "\"").trim().to_string())
+        .unwrap_or_default();
+    it.captures_iter(xml).take(max).map(|c| {
+        let b = &c[1];
+        (tag(b, "title"), tag(b, "link"), tag(b, "pubDate"), tag(b, "source"))
+    }).collect()
+}
+
+async fn news(t: &[String]) -> Result<Vec<Value>> {
+    let h = http();
+    let mut out = vec![];
+    for q in ["longevity", "healthy aging research", "anti-aging drug", "building biology healthy home"].iter().chain(t.iter().map(|s| s.as_str()).take(2).collect::<Vec<_>>().iter()) {
+        let xml = h.get("https://news.google.com/rss/search").query(&[("q", format!("{q} when:7d")), ("hl", "en-IN".into()), ("gl", "IN".into()), ("ceid", "IN:en".into())])
+            .send().await?.text().await?;
+        for (title, link, date, src) in parse_rss(&xml, 8) {
+            if !out.iter().any(|x: &Value| x["title"] == title) {
+                out.push(item("news", if src.is_empty() { "Google News" } else { &src }, &title, &link, &date, json!({"query": q})));
+            }
+        }
+    }
+    out.truncate(30);
+    Ok(out)
+}
+
+async fn instagram(dir: &Path) -> Result<Vec<Value>> {
+    let s = Settings::load(dir)?;
+    let (_, uid, token) = s.handles().into_iter().find(|(_, id, _)| id != "me").ok_or_else(|| anyhow::anyhow!("no Instagram account id"))?;
+    let api = Api::new(&s);
+    let mut out = vec![];
+    for tagname in IG_TAGS {
+        let found = api.get("ig_hashtag_search", &token, &[("user_id", uid.clone()), ("q", tagname.to_string())]).await?;
+        let Some(hid) = found["data"][0]["id"].as_str() else { continue };
+        let top = api.get(&format!("{hid}/top_media"), &token, &[("user_id", uid.clone()),
+            ("fields", "caption,media_type,like_count,comments_count,permalink,timestamp".into()), ("limit", "8".into())]).await?;
+        for m in top["data"].as_array().into_iter().flatten() {
+            let cap: String = m["caption"].as_str().unwrap_or("").chars().take(140).collect();
+            out.push(item("social", "Instagram", &format!("#{tagname}: {cap}"), m["permalink"].as_str().unwrap_or(""), m["timestamp"].as_str().unwrap_or(""),
+                json!({"likes": m["like_count"], "comments": m["comments_count"], "format": m["media_type"]})));
+        }
+    }
+    Ok(out)
+}
+
+async fn youtube(dir: &Path) -> Result<Vec<Value>> {
+    let mut out = vec![];
+    for q in ["longevity", "healthy home toxins"] {
+        for v in crate::youtube::trending(dir, q, 7, 8).await? {
+            out.push(item("social", "YouTube", v["title"].as_str().unwrap_or(""), v["url"].as_str().unwrap_or(""), v["published"].as_str().unwrap_or(""),
+                json!({"views": v["views"], "likes": v["likes"], "channel": v["channel"]})));
+        }
+    }
+    Ok(out)
+}
+
+/// The wider web (X, blogs, podcasts) through a web-search AI, if one is connected.
+async fn web(dir: &Path) -> Result<Vec<Value>> {
+    let st = ai::status(dir);
+    let has = st["providers"].as_array().into_iter().flatten().any(|p| p["id"] == "perplexity" && p["connected"] == true);
+    if !has { anyhow::bail!("connect Perplexity in Settings → AI connections to include the wider web, X and blogs"); }
+    let (txt, _) = ai::complete(dir, Some("perplexity"), "You are a research assistant. Reply with JSON only.",
+        "Search the web, including X/Twitter, news sites, blogs and podcasts, for the most talked-about longevity, healthy-ageing and healthy-home topics of the past 7 days, and what longevity creators are posting that is getting traction. Return JSON: {\"items\":[{\"title\":\"...\",\"url\":\"...\",\"source\":\"site or @handle\",\"date\":\"YYYY-MM-DD\",\"why\":\"one line\"}]} with 10-15 items, each with a real URL.", 2500).await?;
+    let j = txt.find('{').and_then(|a| txt.rfind('}').map(|b| &txt[a..=b])).unwrap_or("{}");
+    let v: Value = serde_json::from_str(j).unwrap_or(json!({}));
+    Ok(v["items"].as_array().into_iter().flatten().map(|i| item("web", i["source"].as_str().unwrap_or("Web"), i["title"].as_str().unwrap_or(""),
+        i["url"].as_str().unwrap_or(""), i["date"].as_str().unwrap_or(""), json!({"why": i["why"]}))).collect())
+}
+
+// ---------------------------------------------------------------- the agent
+
+const ANALYST: &str = "You are the Trend Radar inside Creator Pulse for Bhaskar Das, a longevity fitness coach (Instagram \
+@meditative_urban_monk, Physiology/Hallmarks of Ageing series) who also runs a healthy-homes / building-biology brand \
+(@healthy_homes_ambassador). You get this week's raw items from research databases, news, trials and social media. \
+Use ONLY these items; every flash must cite the url of an item given. Be scientifically careful: say when a result is in \
+mice/cells, a preprint, or a small study; never overstate. Reply with JSON only, this shape:\n\
+{\"flashes\":[{\"title\":\"<=90 chars\",\"summary\":\"2 sentences, plain English\",\"kind\":\"research|preprint|trial|news|social|web\",\
+\"url\":\"...\",\"evidence\":\"human RCT|human observational|animal|cell|preprint|news|social\",\"why_it_matters\":\"1 line for his audience\",\
+\"content_idea\":\"a hook or post idea for him\",\"brand\":\"longevity|healthy homes|both\",\"importance\":1-5}],\
+\"trends\":[{\"topic\":\"...\",\"momentum\":\"rising|steady|fading\",\"signal\":\"what in the items shows it\",\"urls\":[\"...\"]}],\
+\"content_patterns\":[\"what's working for longevity creators right now, from the social items\"],\
+\"ideas\":[{\"hook\":\"...\",\"format\":\"Reel|Carousel|Short|LinkedIn|YouTube\",\"based_on\":\"url\"}]}\n\
+Give 8-15 flashes sorted by importance, 4-8 trends, 3-6 patterns, 6 ideas.";
+
+/// Run every source, then the AI. Never fails as a whole: each source reports its own status.
+pub async fn scan(dir: &Path) -> Result<Value> {
+    let s = Settings::load(dir)?;
+    let t = topics(&s);
+    let (a, b, c, d, e, f, g) = tokio::join!(pubmed(&t), preprints(&t), trials(&t), news(&t), instagram(dir), youtube(dir), web(dir));
+    let mut items = vec![];
+    let mut sources = vec![];
+    for (name, r) in [("PubMed", a), ("bioRxiv/medRxiv", b), ("ClinicalTrials.gov", c), ("News", d), ("Instagram hashtags", e), ("YouTube", f), ("Wider web (AI search)", g)] {
+        match r {
+            Ok(v) => { sources.push(json!({"name": name, "ok": true, "count": v.len()})); items.extend(v); }
+            Err(err) => sources.push(json!({"name": name, "ok": false, "error": err.to_string().chars().take(160).collect::<String>()})),
+        }
+    }
+    let now = Utc::now().with_timezone(&ist());
+    let mut out = json!({"scanned_at": now.to_rfc3339(), "topics": t, "sources": sources, "items": items});
+
+    // AI synthesis (skipped gracefully if no AI is connected)
+    let compact: Vec<Value> = out["items"].as_array().unwrap().iter().map(|i| json!({"k": i["kind"], "s": i["source"], "t": i["title"], "u": i["url"], "d": i["date"], "x": i["extra"]})).collect();
+    match ai::complete(dir, None, ANALYST, &format!("TODAY: {}\nITEMS:\n{}", now.format("%Y-%m-%d"), serde_json::to_string(&compact)?), 6000).await {
+        Ok((txt, who)) => {
+            let j = txt.find('{').and_then(|a| txt.rfind('}').map(|b| &txt[a..=b])).unwrap_or("{}");
+            match serde_json::from_str::<Value>(j) {
+                Ok(mut v) => {
+                    // keep only flashes that point at an item we actually fetched
+                    let urls: Vec<&str> = out["items"].as_array().unwrap().iter().filter_map(|i| i["url"].as_str()).collect();
+                    if let Some(fl) = v["flashes"].as_array_mut() { fl.retain(|f| f["url"].as_str().is_some_and(|u| urls.contains(&u))); }
+                    out["analysis"] = v;
+                    out["model"] = who.into();
+                }
+                Err(_) => out["analysis_error"] = "the AI's answer wasn't valid JSON".into(),
+            }
+        }
+        Err(e) => out["analysis_error"] = e.to_string().into(),
+    }
+
+    let d = dir.join("reports").join("trends");
+    fs::create_dir_all(&d)?;
+    let txt = serde_json::to_string_pretty(&out)?;
+    fs::write(d.join(format!("{}.json", now.format("%Y-%m-%d_%H%M"))), &txt)?;
+    fs::write(d.join("latest.json"), &txt)?;
+    Ok(out)
+}
+
+pub fn load(dir: &Path) -> Value {
+    fs::read_to_string(dir.join("reports").join("trends").join("latest.json")).ok()
+        .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({}))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rss() {
+        let x = r#"<rss><channel><item><title><![CDATA[Rapamycin trial &amp; ageing]]></title><link>https://ex.com/a</link><pubDate>Mon, 21 Dec 2026 10:00:00 GMT</pubDate><source url="x">Nature</source></item><item><title>B</title><link>https://ex.com/b</link></item></channel></rss>"#;
+        let v = super::parse_rss(x, 5);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0].0, "Rapamycin trial & ageing");
+        assert_eq!(v[0].3, "Nature");
+        assert_eq!(v[1].1, "https://ex.com/b");
+    }
+}
