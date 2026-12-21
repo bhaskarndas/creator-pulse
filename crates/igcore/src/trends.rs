@@ -22,12 +22,24 @@ use std::{fs, path::Path};
 
 use crate::{ai, ist, Api, Settings};
 
-const DEFAULT_TOPICS: &str = "longevity,healthy aging,hallmarks of aging,senolytics,rapamycin,zone 2 training,VO2 max,epigenetic clock,healthspan,building biology,indoor air quality";
-const IG_TAGS: &[&str] = &["longevity", "healthyaging", "longevitytips", "biohacking", "healthyhome"];
+/// Research / trial search terms, grouped by area. Override with TRENDS_TOPICS (comma-separated).
+const DEFAULT_TOPICS: &str = "longevity,healthy aging,hallmarks of aging,senolytics,rapamycin,epigenetic clock,healthspan,\
+zone 2 training,VO2 max,resistance training older adults,sarcopenia,\
+time-restricted eating,protein intake aging,gut microbiome aging,polyphenols,\
+ayurveda,ashwagandha,curcumin,triphala,\
+yoga,pranayama,meditation stress,\
+sleep and aging,building biology,indoor air quality";
+/// News searches, one per area. Override with TRENDS_NEWS.
+const DEFAULT_NEWS: &str = "longevity research,anti-aging drug,fitness after 40 study,nutrition study healthy aging,ayurveda research,yoga health study,healthy home toxins";
+/// Instagram hashtags. Override with TRENDS_HASHTAGS (max ~30 new tags a week on Instagram's side).
+const DEFAULT_TAGS: &str = "longevity,healthyaging,longevitytips,biohacking,fitnessover40,strengthtraining,guthealth,nutritiontips,ayurveda,ayurvedalifestyle,yoga,pranayama,healthyhome";
+/// YouTube searches. Override with TRENDS_YOUTUBE (each search uses ~100 of the daily 10,000 quota).
+const DEFAULT_YT: &str = "longevity,fitness over 40,nutrition for longevity,ayurveda,yoga for health,healthy home toxins";
 
-fn topics(s: &Settings) -> Vec<String> {
-    s.get("TRENDS_TOPICS").unwrap_or(DEFAULT_TOPICS).split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()
+fn list(s: &Settings, key: &str, default: &str) -> Vec<String> {
+    s.get(key).unwrap_or(default).split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()
 }
+fn topics(s: &Settings) -> Vec<String> { list(s, "TRENDS_TOPICS", DEFAULT_TOPICS) }
 
 fn http() -> reqwest::Client {
     reqwest::Client::builder().timeout(std::time::Duration::from_secs(25))
@@ -42,9 +54,9 @@ fn item(kind: &str, source: &str, title: &str, url: &str, date: &str, extra: Val
 
 async fn pubmed(t: &[String]) -> Result<Vec<Value>> {
     let h = http();
-    let term = format!("({}) AND (\"last 7 days\"[dp])", t.iter().take(8).map(|x| format!("\"{x}\"[tiab]")).collect::<Vec<_>>().join(" OR "));
+    let term = format!("({}) AND (\"last 7 days\"[dp])", t.iter().take(30).map(|x| format!("\"{x}\"[tiab]")).collect::<Vec<_>>().join(" OR "));
     let ids: Value = h.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi")
-        .query(&[("db", "pubmed"), ("retmode", "json"), ("retmax", "25"), ("sort", "relevance"), ("term", term.as_str())])
+        .query(&[("db", "pubmed"), ("retmode", "json"), ("retmax", "40"), ("sort", "relevance"), ("term", term.as_str())])
         .send().await?.json().await?;
     let list: Vec<String> = ids["esearchresult"]["idlist"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
     if list.is_empty() { return Ok(vec![]); }
@@ -75,15 +87,15 @@ async fn preprints(t: &[String]) -> Result<Vec<Value>> {
             }
         }
     }
-    out.truncate(20);
+    out.truncate(30);
     Ok(out)
 }
 
 async fn trials(t: &[String]) -> Result<Vec<Value>> {
     let since = (Utc::now() - Duration::days(14)).format("%Y-%m-%d").to_string();
-    let term = t.iter().take(6).cloned().collect::<Vec<_>>().join(" OR ");
+    let term = t.iter().take(25).map(|x| format!("\"{x}\"")).collect::<Vec<_>>().join(" OR ");
     let v: Value = http().get("https://clinicaltrials.gov/api/v2/studies")
-        .query(&[("query.term", format!("({term}) AND AREA[LastUpdatePostDate]RANGE[{since},MAX]")), ("pageSize", "15".into()),
+        .query(&[("query.term", format!("({term}) AND AREA[LastUpdatePostDate]RANGE[{since},MAX]")), ("pageSize", "25".into()),
                  ("sort", "LastUpdatePostDate:desc".into()), ("fields", "NCTId,BriefTitle,OverallStatus,LastUpdatePostDate,Phase".into())])
         .send().await?.json().await?;
     Ok(v["studies"].as_array().into_iter().flatten().filter_map(|s| {
@@ -107,32 +119,32 @@ pub fn parse_rss(xml: &str, max: usize) -> Vec<(String, String, String, String)>
     }).collect()
 }
 
-async fn news(t: &[String]) -> Result<Vec<Value>> {
+async fn news(qs: &[String]) -> Result<Vec<Value>> {
     let h = http();
     let mut out = vec![];
-    for q in ["longevity", "healthy aging research", "anti-aging drug", "building biology healthy home"].iter().chain(t.iter().map(|s| s.as_str()).take(2).collect::<Vec<_>>().iter()) {
+    for q in qs {
         let xml = h.get("https://news.google.com/rss/search").query(&[("q", format!("{q} when:7d")), ("hl", "en-IN".into()), ("gl", "IN".into()), ("ceid", "IN:en".into())])
             .send().await?.text().await?;
-        for (title, link, date, src) in parse_rss(&xml, 8) {
+        for (title, link, date, src) in parse_rss(&xml, 6) {
             if !out.iter().any(|x: &Value| x["title"] == title) {
                 out.push(item("news", if src.is_empty() { "Google News" } else { &src }, &title, &link, &date, json!({"query": q})));
             }
         }
     }
-    out.truncate(30);
+    out.truncate(50);
     Ok(out)
 }
 
-async fn instagram(dir: &Path) -> Result<Vec<Value>> {
+async fn instagram(dir: &Path, tags: &[String]) -> Result<Vec<Value>> {
     let s = Settings::load(dir)?;
     let (_, uid, token) = s.handles().into_iter().find(|(_, id, _)| id != "me").ok_or_else(|| anyhow::anyhow!("no Instagram account id"))?;
     let api = Api::new(&s);
     let mut out = vec![];
-    for tagname in IG_TAGS {
+    for tagname in tags {
         let found = api.get("ig_hashtag_search", &token, &[("user_id", uid.clone()), ("q", tagname.to_string())]).await?;
         let Some(hid) = found["data"][0]["id"].as_str() else { continue };
         let top = api.get(&format!("{hid}/top_media"), &token, &[("user_id", uid.clone()),
-            ("fields", "caption,media_type,like_count,comments_count,permalink,timestamp".into()), ("limit", "8".into())]).await?;
+            ("fields", "caption,media_type,like_count,comments_count,permalink,timestamp".into()), ("limit", "6".into())]).await?;
         for m in top["data"].as_array().into_iter().flatten() {
             let cap: String = m["caption"].as_str().unwrap_or("").chars().take(140).collect();
             out.push(item("social", "Instagram", &format!("#{tagname}: {cap}"), m["permalink"].as_str().unwrap_or(""), m["timestamp"].as_str().unwrap_or(""),
@@ -142,12 +154,12 @@ async fn instagram(dir: &Path) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-async fn youtube(dir: &Path) -> Result<Vec<Value>> {
+async fn youtube(dir: &Path, qs: &[String]) -> Result<Vec<Value>> {
     let mut out = vec![];
-    for q in ["longevity", "healthy home toxins"] {
-        for v in crate::youtube::trending(dir, q, 7, 8).await? {
+    for q in qs {
+        for v in crate::youtube::trending(dir, q, 7, 6).await? {
             out.push(item("social", "YouTube", v["title"].as_str().unwrap_or(""), v["url"].as_str().unwrap_or(""), v["published"].as_str().unwrap_or(""),
-                json!({"views": v["views"], "likes": v["likes"], "channel": v["channel"]})));
+                json!({"views": v["views"], "likes": v["likes"], "channel": v["channel"], "query": q})));
         }
     }
     Ok(out)
@@ -159,33 +171,36 @@ async fn web(dir: &Path) -> Result<Vec<Value>> {
     let has = st["providers"].as_array().into_iter().flatten().any(|p| p["id"] == "perplexity" && p["connected"] == true);
     if !has { anyhow::bail!("connect Perplexity in Settings → AI connections to include the wider web, X and blogs"); }
     let (txt, _) = ai::complete(dir, Some("perplexity"), "You are a research assistant. Reply with JSON only.",
-        "Search the web, including X/Twitter, news sites, blogs and podcasts, for the most talked-about longevity, healthy-ageing and healthy-home topics of the past 7 days, and what longevity creators are posting that is getting traction. Return JSON: {\"items\":[{\"title\":\"...\",\"url\":\"...\",\"source\":\"site or @handle\",\"date\":\"YYYY-MM-DD\",\"why\":\"one line\"}]} with 10-15 items, each with a real URL.", 2500).await?;
+        "Search the web, including X/Twitter, news sites, blogs and podcasts, for the most talked-about topics of the past 7 days in longevity and healthy ageing, fitness (especially strength and cardio after 40), nutrition, Ayurveda, yoga and pranayama, and healthy homes, and what creators in these areas are posting that is getting traction. Return JSON: {\"items\":[{\"title\":\"...\",\"url\":\"...\",\"source\":\"site or @handle\",\"date\":\"YYYY-MM-DD\",\"area\":\"longevity|fitness|nutrition|ayurveda|yoga|healthy homes\",\"why\":\"one line\"}]} with 15-20 items, each with a real URL.", 2500).await?;
     let j = txt.find('{').and_then(|a| txt.rfind('}').map(|b| &txt[a..=b])).unwrap_or("{}");
     let v: Value = serde_json::from_str(j).unwrap_or(json!({}));
     Ok(v["items"].as_array().into_iter().flatten().map(|i| item("web", i["source"].as_str().unwrap_or("Web"), i["title"].as_str().unwrap_or(""),
-        i["url"].as_str().unwrap_or(""), i["date"].as_str().unwrap_or(""), json!({"why": i["why"]}))).collect())
+        i["url"].as_str().unwrap_or(""), i["date"].as_str().unwrap_or(""), json!({"why": i["why"], "area": i["area"]}))).collect())
 }
 
 // ---------------------------------------------------------------- the agent
 
 const ANALYST: &str = "You are the Trend Radar inside Creator Pulse for Bhaskar Das, a longevity fitness coach (Instagram \
 @meditative_urban_monk, Physiology/Hallmarks of Ageing series) who also runs a healthy-homes / building-biology brand \
-(@healthy_homes_ambassador). You get this week's raw items from research databases, news, trials and social media. \
+(@healthy_homes_ambassador). He covers longevity science, fitness (strength, zone 2, VO2 max, mobility), nutrition, \
+Ayurveda, yoga and pranayama, and healthy homes; Ayurveda and yoga content works best for him when tied to modern evidence. \
+You get this week's raw items from research databases, news, trials and social media. \
 Use ONLY these items; every flash must cite the url of an item given. Be scientifically careful: say when a result is in \
 mice/cells, a preprint, or a small study; never overstate. Reply with JSON only, this shape:\n\
 {\"flashes\":[{\"title\":\"<=90 chars\",\"summary\":\"2 sentences, plain English\",\"kind\":\"research|preprint|trial|news|social|web\",\
 \"url\":\"...\",\"evidence\":\"human RCT|human observational|animal|cell|preprint|news|social\",\"why_it_matters\":\"1 line for his audience\",\
-\"content_idea\":\"a hook or post idea for him\",\"brand\":\"longevity|healthy homes|both\",\"importance\":1-5}],\
-\"trends\":[{\"topic\":\"...\",\"momentum\":\"rising|steady|fading\",\"signal\":\"what in the items shows it\",\"urls\":[\"...\"]}],\
+\"content_idea\":\"a hook or post idea for him\",\"area\":\"longevity|fitness|nutrition|ayurveda|yoga|healthy homes\",\"brand\":\"longevity|healthy homes|both\",\"importance\":1-5}],\
+\"trends\":[{\"topic\":\"...\",\"area\":\"...\",\"momentum\":\"rising|steady|fading\",\"signal\":\"what in the items shows it\",\"urls\":[\"...\"]}],\
 \"content_patterns\":[\"what's working for longevity creators right now, from the social items\"],\
 \"ideas\":[{\"hook\":\"...\",\"format\":\"Reel|Carousel|Short|LinkedIn|YouTube\",\"based_on\":\"url\"}]}\n\
-Give 8-15 flashes sorted by importance, 4-8 trends, 3-6 patterns, 6 ideas.";
+Give 12-20 flashes sorted by importance, spread across the areas that have real news this week (don't pad an area with nothing new), 5-10 trends, 3-6 patterns, 8 ideas.";
 
 /// Run every source, then the AI. Never fails as a whole: each source reports its own status.
 pub async fn scan(dir: &Path) -> Result<Value> {
     let s = Settings::load(dir)?;
     let t = topics(&s);
-    let (a, b, c, d, e, f, g) = tokio::join!(pubmed(&t), preprints(&t), trials(&t), news(&t), instagram(dir), youtube(dir), web(dir));
+    let (nq, tags, yq) = (list(&s, "TRENDS_NEWS", DEFAULT_NEWS), list(&s, "TRENDS_HASHTAGS", DEFAULT_TAGS), list(&s, "TRENDS_YOUTUBE", DEFAULT_YT));
+    let (a, b, c, d, e, f, g) = tokio::join!(pubmed(&t), preprints(&t), trials(&t), news(&nq), instagram(dir, &tags), youtube(dir, &yq), web(dir));
     let mut items = vec![];
     let mut sources = vec![];
     for (name, r) in [("PubMed", a), ("bioRxiv/medRxiv", b), ("ClinicalTrials.gov", c), ("News", d), ("Instagram hashtags", e), ("YouTube", f), ("Wider web (AI search)", g)] {

@@ -44,7 +44,8 @@ function toastFlashes() {
 function render() {
   const when = TR.scanned_at ? new Date(TR.scanned_at) : null;
   $('#tr-when').textContent = when ? '· scanned ' + when.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + (TR.model ? ' · ' + TR.model : '') : '· not scanned yet';
-  const kinds = [['all', 'All'], ['research', 'Research'], ['preprint', 'Preprints'], ['trial', 'Trials'], ['news', 'News'], ['social', 'Social'], ['web', 'Web']];
+  const kinds = [['all', 'All'], ['area:longevity', 'Longevity'], ['area:fitness', 'Fitness'], ['area:nutrition', 'Nutrition'], ['area:ayurveda', 'Ayurveda'], ['area:yoga', 'Yoga'], ['area:healthy homes', 'Healthy homes'],
+    ['research', 'Research'], ['preprint', 'Preprints'], ['trial', 'Trials'], ['news', 'News'], ['social', 'Social'], ['web', 'Web']];
   $('#tr-filters').replaceChildren(...kinds.map(([k, label]) => {
     const b = el('button', null, label); b.type = 'button'; b.setAttribute('aria-pressed', String(trFilter === k));
     b.onclick = () => { trFilter = k; render(); }; return b;
@@ -55,7 +56,7 @@ function render() {
     // no AI summary: show the raw items as flashes so the radar still works
     fl = TR.items.slice(0, 30).map((i) => ({ title: i.title, kind: i.kind, url: i.url, summary: i.source + (i.date ? ' · ' + i.date : ''), evidence: i.kind }));
   }
-  fl = fl.filter((f) => trFilter === 'all' || f.kind === trFilter);
+  fl = fl.filter((f) => trFilter === 'all' || f.kind === trFilter || (trFilter.startsWith('area:') && f.area === trFilter.slice(5)));
   const box = $('#tr-flashes');
   if (!fl.length) {
     box.replaceChildren(el('p', 'muted', TR.scanned_at ? 'Nothing in this category this scan.' : 'Press ⚡ Scan now for the first scan (about a minute).'));
@@ -63,7 +64,7 @@ function render() {
     box.replaceChildren(...fl.map((f) => {
       const c = el('article', 'flash' + (isNew(f) ? ' new' : ''));
       const meta = el('div', 'meta');
-      for (const m of [...new Set([f.kind, f.evidence, f.brand, f.importance ? '★'.repeat(f.importance) : null])]) if (m) {
+      for (const m of [...new Set([f.area, f.kind, f.evidence, f.importance ? '★'.repeat(f.importance) : null])]) if (m) {
         const sp = el('span', /animal|cell|preprint|social|news/.test(String(m)) && m === f.evidence ? 'ev-weak' : '', m); meta.append(sp);
       }
       c.append(meta, el('h3', null, f.title));
@@ -76,7 +77,7 @@ function render() {
   }
   const A = TR.analysis || {};
   const li = (t) => el('li', null, t);
-  $('#tr-trends').replaceChildren(...(A.trends || []).map((t) => li(`${t.momentum === 'rising' ? '↑' : t.momentum === 'fading' ? '↓' : '→'} ${t.topic} — ${t.signal || ''}`)));
+  $('#tr-trends').replaceChildren(...(A.trends || []).map((t) => li(`${t.momentum === 'rising' ? '↑' : t.momentum === 'fading' ? '↓' : '→'} ${t.topic}${t.area ? ' (' + t.area + ')' : ''} — ${t.signal || ''}`)));
   $('#tr-patterns').replaceChildren(...(A.content_patterns || []).map((p) => li(p)));
   $('#tr-ideas').replaceChildren(...(A.ideas || []).map((i) => li(`${i.format ? '[' + i.format + '] ' : ''}${i.hook}`)));
   if (!(A.trends || []).length) $('#tr-trends').append(li(TR.analysis_error ? 'No AI summary: ' + TR.analysis_error : 'Appears after a scan with an AI connected.'));
