@@ -16,7 +16,7 @@
 //!   igaudit linkedin [YYYY-MM]       LinkedIn month via API → reports/linkedin/YYYY-MM.json
 //!   igaudit update-now               month-to-date for all connected platforms
 //!   igaudit ai                       list AI connections (connect them in the app: Settings → AI connections)
-//!   igaudit trends                   Trend Radar: scan research, news, trials and social for longevity trends
+//!   igaudit trends [topic…]          Trend Radar: your watchlist, or any topic (research, trials, news, Instagram, YouTube, web)
 //!   igaudit serve [--port 8000]      dashboard at http://localhost:8000
 //!   igaudit export                   write web/data.json for static hosting
 //!
@@ -70,7 +70,8 @@ async fn main() -> Result<()> {
             }
         }
         "trends" => {
-            let v = igcore::trends::scan(&dir).await?;
+            let q = args.iter().skip(1).filter(|a| !a.starts_with("--")).cloned().collect::<Vec<_>>().join(" ");
+            let v = if q.is_empty() { igcore::trends::scan(&dir).await? } else { igcore::trends::search(&dir, &q).await? };
             for src in v["sources"].as_array().into_iter().flatten() {
                 println!("{} {:<24} {}", if src["ok"] == true { "✓" } else { "·" }, src["name"].as_str().unwrap_or(""),
                     src["count"].as_u64().map(|c| format!("{c} items")).unwrap_or_else(|| src["error"].as_str().unwrap_or("").to_string()));
@@ -192,6 +193,12 @@ async fn trends_scan(State(d): State<Dir>) -> impl IntoResponse {
     }
 }
 
+async fn trends_search(State(d): State<Dir>, Json(body): Json<Value>) -> impl IntoResponse {
+    let q = body["query"].as_str().unwrap_or_default().to_string();
+    let r = if body["cached"] == true { Ok(igcore::trends::load_search(&d, &q)) } else { igcore::trends::search(&d, &q).await };
+    match r { Ok(v) => Json(v), Err(e) => Json(json!({"error": e.to_string()})) }
+}
+
 async fn ai(State(d): State<Dir>, axum::extract::Path(action): axum::extract::Path<String>, Json(body): Json<Value>) -> impl IntoResponse {
     match igcore::ai::action(&d, &action, &body).await {
         Ok(v) => Json(v),
@@ -215,6 +222,7 @@ async fn serve(dir: PathBuf, port: u16) -> Result<()> {
         .route("/api/ai/:action", post(ai))
         .route("/api/trends", get(trends))
         .route("/api/trends/scan", post(trends_scan))
+        .route("/api/trends/search", post(trends_search))
         .route("/api/analyse", post(analyse))
         .route("/api/update", post(update))
         .route("/api/youtube", get(youtube))

@@ -1,7 +1,9 @@
-// Creator Pulse — Trend Radar: news flashes, rising trends and content ideas from the scan agent.
+// Creator Pulse — Trend Radar: search any topic, or follow your watchlist; news flashes, trends and content ideas.
 // Uses $, TAURI, openLink from app.js. Everything from the scan goes in as text, never as HTML.
 
-let TR = {};
+let TR = {};          // what's on screen
+let WATCH = {};       // my watchlist (default areas)
+let trQuery = null;   // null = watchlist, else the topic searched
 let trFilter = 'all';
 const TR_SEEN = 'cpTrendsSeen';
 const TR_STALE_MS = 12 * 3600e3;
@@ -16,10 +18,16 @@ async function trScanCall() {
   const r = await fetch('/api/trends/scan', { method: 'POST' });
   const j = await r.json(); if (j.error) throw new Error(j.error); return j;
 }
+async function trSearchCall(query, cached) {
+  if (TAURI()) return TAURI().invoke('trends_search', { query, cached: !!cached });
+  const r = await fetch('/api/trends/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query, cached: !!cached }) });
+  const j = await r.json(); if (j.error) throw new Error(j.error); return j;
+}
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const seenAt = () => { try { return localStorage.getItem(TR_SEEN) || ''; } catch (_) { return ''; } };
 const flashes = () => (TR.analysis && TR.analysis.flashes) || [];
-const fresh = () => flashes().filter(() => TR.scanned_at && TR.scanned_at > seenAt());
+const watchFlashes = () => (WATCH.analysis && WATCH.analysis.flashes) || [];
+const fresh = () => watchFlashes().filter(() => WATCH.scanned_at && WATCH.scanned_at > seenAt());
 
 function badge() {
   const b = $('#tr-badge'); const n = fresh().length;
@@ -41,16 +49,28 @@ function toastFlashes() {
   $('#toasts').append(t); setTimeout(() => t.remove(), 15000);
 }
 
+function recentChips() {
+  const list = (WATCH.recent_searches || []).map((r) => r.query).filter(Boolean);
+  const mk = (label, q) => {
+    const b = el('button', null, label); b.type = 'button'; b.setAttribute('aria-pressed', String(q === trQuery));
+    b.onclick = () => { if (q === null) showWatch(); else openSearch(q, true); }; return b;
+  };
+  $('#tr-recent').replaceChildren(mk('★ My watchlist', null), ...list.map((q) => mk(q, q)));
+}
+
 function render() {
+  recentChips();
   const when = TR.scanned_at ? new Date(TR.scanned_at) : null;
-  $('#tr-when').textContent = when ? '· scanned ' + when.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + (TR.model ? ' · ' + TR.model : '') : '· not scanned yet';
-  const kinds = [['all', 'All'], ['area:longevity', 'Longevity'], ['area:fitness', 'Fitness'], ['area:nutrition', 'Nutrition'], ['area:ayurveda', 'Ayurveda'], ['area:yoga', 'Yoga'], ['area:healthy homes', 'Healthy homes'],
+  const what = trQuery ? `“${trQuery}”` : 'My watchlist';
+  $('#tr-when').textContent = '· ' + what + (when ? ' · ' + when.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + (TR.model ? ' · ' + TR.model : '') : ' · not scanned yet');
+  const areas = [...new Set(flashes().map((f) => f.area).filter(Boolean))].slice(0, 8);
+  const kinds = [['all', 'All'], ...areas.map((a) => ['area:' + a, a[0].toUpperCase() + a.slice(1)]),
     ['research', 'Research'], ['preprint', 'Preprints'], ['trial', 'Trials'], ['news', 'News'], ['social', 'Social'], ['web', 'Web']];
   $('#tr-filters').replaceChildren(...kinds.map(([k, label]) => {
     const b = el('button', null, label); b.type = 'button'; b.setAttribute('aria-pressed', String(trFilter === k));
     b.onclick = () => { trFilter = k; render(); }; return b;
   }));
-  const isNew = (f) => fresh().includes(f);
+  const isNew = (f) => !trQuery && fresh().includes(f);
   let fl = flashes();
   if (!fl.length && TR.items) {
     // no AI summary: show the raw items as flashes so the radar still works
@@ -59,7 +79,7 @@ function render() {
   fl = fl.filter((f) => trFilter === 'all' || f.kind === trFilter || (trFilter.startsWith('area:') && f.area === trFilter.slice(5)));
   const box = $('#tr-flashes');
   if (!fl.length) {
-    box.replaceChildren(el('p', 'muted', TR.scanned_at ? 'Nothing in this category this scan.' : 'Press ⚡ Scan now for the first scan (about a minute).'));
+    box.replaceChildren(el('p', 'muted', TR.scanned_at ? 'Nothing in this category this time.' : trQuery ? 'Searching…' : 'Press ⟳ Refresh for the first watchlist scan (about a minute), or search any topic above.'));
   } else {
     box.replaceChildren(...fl.map((f) => {
       const c = el('article', 'flash' + (isNew(f) ? ' new' : ''));
@@ -84,25 +104,53 @@ function render() {
   $('#tr-sources').replaceChildren(...(TR.sources || []).map((s) => li(`${s.ok ? '✓' : '·'} ${s.name}: ${s.ok ? s.count + ' items' : s.error}`)));
 }
 
+function busy(on, label) {
+  for (const b of [$('#tr-scan'), $('#tr-search button')]) b.disabled = on;
+  $('#tr-scan').textContent = on ? (label || '⟳ Working…') : '⟳ Refresh';
+}
+
 async function scan(auto) {
-  const b = $('#tr-scan'); if (b.disabled) return;
-  b.disabled = true; const old = b.textContent; b.textContent = '⚡ Scanning…';
-  try { TR = await trScanCall(); render(); badge(); if (auto) toastFlashes(); }
+  if ($('#tr-scan').disabled) return;
+  busy(true, '⟳ Scanning…');
+  try { WATCH = await trScanCall(); WATCH.recent_searches = (await trLoad()).recent_searches; if (!trQuery) { TR = WATCH; render(); } badge(); if (auto) toastFlashes(); }
   catch (e) { if (!auto) $('#tr-flashes').replaceChildren(el('p', 'muted', '✗ ' + (e.message || e) + (location.protocol === 'https:' ? ' (scans run in the desktop app or the local server)' : ''))); }
-  b.disabled = false; b.textContent = old;
+  busy(false);
+}
+
+function showWatch() { trQuery = null; trFilter = 'all'; TR = WATCH; $('#tr-q').value = ''; render(); }
+
+/// Show a topic: the saved result first (instant), then a fresh search unless asked only for the saved one.
+async function openSearch(q, cachedFirst) {
+  q = q.trim(); if (!q) return;
+  trQuery = q; trFilter = 'all'; $('#tr-q').value = q;
+  TR = {}; render();
+  if (cachedFirst) {
+    try { const c = await trSearchCall(q, true); if (c && c.scanned_at) { TR = c; render(); return; } } catch (_) {}
+  }
+  busy(true, '⟳ Searching…');
+  $('#tr-flashes').replaceChildren(el('p', 'muted', `Searching research, trials, news, Instagram, YouTube and the web for “${q}”… (about a minute)`));
+  try {
+    const r = await trSearchCall(q, false);
+    if (trQuery === q) { TR = r; }
+    WATCH.recent_searches = (await trLoad()).recent_searches;
+    render();
+  } catch (e) { $('#tr-flashes').replaceChildren(el('p', 'muted', '✗ ' + (e.message || e) + (location.protocol === 'https:' ? ' (search runs in the desktop app or the local server)' : ''))); }
+  busy(false);
 }
 
 window.trendsShow = () => {
   render();
-  try { if (TR.scanned_at) localStorage.setItem(TR_SEEN, TR.scanned_at); } catch (_) {}
+  try { if (WATCH.scanned_at) localStorage.setItem(TR_SEEN, WATCH.scanned_at); } catch (_) {}
   badge();
+  setTimeout(() => $('#tr-q').focus(), 50);
 };
 
 window.trendsSetup = async () => {
-  $('#tr-scan').onclick = () => scan(false);
-  TR = await trLoad(); render(); badge(); toastFlashes();
+  $('#tr-scan').onclick = () => (trQuery ? openSearch(trQuery, false) : scan(false));
+  $('#tr-search').onsubmit = (e) => { e.preventDefault(); openSearch($('#tr-q').value, false); };
+  WATCH = await trLoad(); TR = WATCH; render(); badge(); toastFlashes();
   const local = TAURI() || location.protocol === 'http:';
-  const stale = () => !TR.scanned_at || Date.now() - new Date(TR.scanned_at).getTime() > TR_STALE_MS;
+  const stale = () => !WATCH.scanned_at || Date.now() - new Date(WATCH.scanned_at).getTime() > TR_STALE_MS;
   if (local && stale()) setTimeout(() => scan(true), 20000);   // after Update now has had its turn
   if (local) setInterval(() => { if (stale()) scan(true); }, 30 * 60e3);
 };

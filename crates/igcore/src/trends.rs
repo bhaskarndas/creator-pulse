@@ -166,12 +166,16 @@ async fn youtube(dir: &Path, qs: &[String]) -> Result<Vec<Value>> {
 }
 
 /// The wider web (X, blogs, podcasts) through a web-search AI, if one is connected.
-async fn web(dir: &Path) -> Result<Vec<Value>> {
+async fn web(dir: &Path, topic: Option<&str>) -> Result<Vec<Value>> {
     let st = ai::status(dir);
     let has = st["providers"].as_array().into_iter().flatten().any(|p| p["id"] == "perplexity" && p["connected"] == true);
     if !has { anyhow::bail!("connect Perplexity in Settings → AI connections to include the wider web, X and blogs"); }
+    let what = match topic {
+        Some(q) => format!("the latest news, discussion and posts about \"{q}\" from the past 7 days, including X/Twitter, news sites, blogs, forums and podcasts, and which creators' posts on it are getting traction"),
+        None => "the most talked-about topics of the past 7 days in longevity and healthy ageing, fitness (especially strength and cardio after 40), nutrition, Ayurveda, yoga and pranayama, and healthy homes, and what creators in these areas are posting that is getting traction".into(),
+    };
     let (txt, _) = ai::complete(dir, Some("perplexity"), "You are a research assistant. Reply with JSON only.",
-        "Search the web, including X/Twitter, news sites, blogs and podcasts, for the most talked-about topics of the past 7 days in longevity and healthy ageing, fitness (especially strength and cardio after 40), nutrition, Ayurveda, yoga and pranayama, and healthy homes, and what creators in these areas are posting that is getting traction. Return JSON: {\"items\":[{\"title\":\"...\",\"url\":\"...\",\"source\":\"site or @handle\",\"date\":\"YYYY-MM-DD\",\"area\":\"longevity|fitness|nutrition|ayurveda|yoga|healthy homes\",\"why\":\"one line\"}]} with 15-20 items, each with a real URL.", 2500).await?;
+        &format!("Search the web for {what}. Return JSON: {{\"items\":[{{\"title\":\"...\",\"url\":\"...\",\"source\":\"site or @handle\",\"date\":\"YYYY-MM-DD\",\"area\":\"short topic label\",\"why\":\"one line\"}}]}} with 15-20 items, each with a real URL."), 2500).await?;
     let j = txt.find('{').and_then(|a| txt.rfind('}').map(|b| &txt[a..=b])).unwrap_or("{}");
     let v: Value = serde_json::from_str(j).unwrap_or(json!({}));
     Ok(v["items"].as_array().into_iter().flatten().map(|i| item("web", i["source"].as_str().unwrap_or("Web"), i["title"].as_str().unwrap_or(""),
@@ -195,12 +199,49 @@ mice/cells, a preprint, or a small study; never overstate. Reply with JSON only,
 \"ideas\":[{\"hook\":\"...\",\"format\":\"Reel|Carousel|Short|LinkedIn|YouTube\",\"based_on\":\"url\"}]}\n\
 Give 12-20 flashes sorted by importance, spread across the areas that have real news this week (don't pad an area with nothing new), 5-10 trends, 3-6 patterns, 8 ideas.";
 
+const SEARCH_ANALYST: &str = "You are the Trend Radar inside Creator Pulse, a tool for content creators. The user searched a \
+topic; you get the past week's raw items about it from research databases, trials, news, Instagram, YouTube and the web. \
+Use ONLY these items; every flash must cite the url of an item given, and skip items that are off-topic (a search word can \
+match unrelated things). Be careful with claims: say when a result is preliminary, a preprint, animal/cell work, opinion or \
+a single source. Reply with JSON only, this shape:\n\
+{\"flashes\":[{\"title\":\"<=90 chars\",\"summary\":\"2 sentences, plain English\",\"kind\":\"research|preprint|trial|news|social|web\",\
+\"url\":\"...\",\"evidence\":\"peer-reviewed|preprint|trial|news|social|opinion\",\"why_it_matters\":\"1 line\",\
+\"content_idea\":\"a hook or post idea about it\",\"area\":\"sub-topic\",\"importance\":1-5}],\
+\"trends\":[{\"topic\":\"...\",\"area\":\"...\",\"momentum\":\"rising|steady|fading\",\"signal\":\"what in the items shows it\",\"urls\":[\"...\"]}],\
+\"content_patterns\":[\"what's working for creators posting on this topic, from the social items\"],\
+\"ideas\":[{\"hook\":\"...\",\"format\":\"Reel|Carousel|Short|LinkedIn|YouTube|Thread\",\"based_on\":\"url\"}]}\n\
+Give up to 20 flashes, newest and most important first, 3-8 trends, 2-6 patterns, 6 ideas. If the items say little, return fewer.";
+
+/// Instagram hashtag from a free-text topic: letters and digits only, lowercase.
+fn hashtag(q: &str) -> String { q.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase() }
+
+fn slug(q: &str) -> String {
+    let s: String = q.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+    s.split('-').filter(|x| !x.is_empty()).collect::<Vec<_>>().join("-").chars().take(60).collect()
+}
+
+/// My watchlist: the default areas.
+pub async fn scan(dir: &Path) -> Result<Value> { run(dir, None).await }
+
+/// Any topic, typed in the search box.
+pub async fn search(dir: &Path, query: &str) -> Result<Value> {
+    let q = query.trim();
+    if q.len() < 2 { anyhow::bail!("type a topic to search"); }
+    run(dir, Some(q)).await
+}
+
 /// Run every source, then the AI. Never fails as a whole: each source reports its own status.
-pub async fn scan(dir: &Path) -> Result<Value> {
+async fn run(dir: &Path, query: Option<&str>) -> Result<Value> {
     let s = Settings::load(dir)?;
-    let t = topics(&s);
-    let (nq, tags, yq) = (list(&s, "TRENDS_NEWS", DEFAULT_NEWS), list(&s, "TRENDS_HASHTAGS", DEFAULT_TAGS), list(&s, "TRENDS_YOUTUBE", DEFAULT_YT));
-    let (a, b, c, d, e, f, g) = tokio::join!(pubmed(&t), preprints(&t), trials(&t), news(&nq), instagram(dir, &tags), youtube(dir, &yq), web(dir));
+    let (t, nq, tags, yq) = match query {
+        Some(q) => {
+            let one = vec![q.to_string()];
+            let tag = hashtag(q);
+            (one.clone(), one.clone(), if tag.len() >= 2 { vec![tag] } else { vec![] }, one)
+        }
+        None => (topics(&s), list(&s, "TRENDS_NEWS", DEFAULT_NEWS), list(&s, "TRENDS_HASHTAGS", DEFAULT_TAGS), list(&s, "TRENDS_YOUTUBE", DEFAULT_YT)),
+    };
+    let (a, b, c, d, e, f, g) = tokio::join!(pubmed(&t), preprints(&t), trials(&t), news(&nq), instagram(dir, &tags), youtube(dir, &yq), web(dir, query));
     let mut items = vec![];
     let mut sources = vec![];
     for (name, r) in [("PubMed", a), ("bioRxiv/medRxiv", b), ("ClinicalTrials.gov", c), ("News", d), ("Instagram hashtags", e), ("YouTube", f), ("Wider web (AI search)", g)] {
@@ -210,11 +251,12 @@ pub async fn scan(dir: &Path) -> Result<Value> {
         }
     }
     let now = Utc::now().with_timezone(&ist());
-    let mut out = json!({"scanned_at": now.to_rfc3339(), "topics": t, "sources": sources, "items": items});
+    let mut out = json!({"scanned_at": now.to_rfc3339(), "query": query, "topics": t, "sources": sources, "items": items});
 
     // AI synthesis (skipped gracefully if no AI is connected)
     let compact: Vec<Value> = out["items"].as_array().unwrap().iter().map(|i| json!({"k": i["kind"], "s": i["source"], "t": i["title"], "u": i["url"], "d": i["date"], "x": i["extra"]})).collect();
-    match ai::complete(dir, None, ANALYST, &format!("TODAY: {}\nITEMS:\n{}", now.format("%Y-%m-%d"), serde_json::to_string(&compact)?), 6000).await {
+    let (sys, head) = match query { Some(q) => (SEARCH_ANALYST, format!("TOPIC SEARCHED: {q}\n")), None => (ANALYST, String::new()) };
+    match ai::complete(dir, None, sys, &format!("{head}TODAY: {}\nITEMS:\n{}", now.format("%Y-%m-%d"), serde_json::to_string(&compact)?), 6000).await {
         Ok((txt, who)) => {
             let j = txt.find('{').and_then(|a| txt.rfind('}').map(|b| &txt[a..=b])).unwrap_or("{}");
             match serde_json::from_str::<Value>(j) {
@@ -232,20 +274,54 @@ pub async fn scan(dir: &Path) -> Result<Value> {
     }
 
     let d = dir.join("reports").join("trends");
-    fs::create_dir_all(&d)?;
     let txt = serde_json::to_string_pretty(&out)?;
-    fs::write(d.join(format!("{}.json", now.format("%Y-%m-%d_%H%M"))), &txt)?;
-    fs::write(d.join("latest.json"), &txt)?;
+    match query {
+        Some(q) => {
+            let sd = d.join("search");
+            fs::create_dir_all(&sd)?;
+            fs::write(sd.join(format!("{}.json", slug(q))), &txt)?;
+        }
+        None => {
+            fs::create_dir_all(&d)?;
+            fs::write(d.join(format!("{}.json", now.format("%Y-%m-%d_%H%M"))), &txt)?;
+            fs::write(d.join("latest.json"), &txt)?;
+        }
+    }
     Ok(out)
 }
 
 pub fn load(dir: &Path) -> Value {
-    fs::read_to_string(dir.join("reports").join("trends").join("latest.json")).ok()
+    let mut v: Value = fs::read_to_string(dir.join("reports").join("trends").join("latest.json")).ok()
+        .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({}));
+    if let Some(o) = v.as_object_mut() { o.insert("recent_searches".into(), recent(dir)); }
+    else { v = json!({"recent_searches": recent(dir)}); }
+    v
+}
+
+/// Saved topic searches, newest first: [{query, scanned_at}].
+pub fn recent(dir: &Path) -> Value {
+    let mut v: Vec<Value> = fs::read_dir(dir.join("reports").join("trends").join("search")).into_iter().flatten().flatten()
+        .filter_map(|e| serde_json::from_str::<Value>(&fs::read_to_string(e.path()).ok()?).ok())
+        .map(|x| json!({"query": x["query"], "scanned_at": x["scanned_at"]})).collect();
+    v.sort_by(|a, b| b["scanned_at"].as_str().cmp(&a["scanned_at"].as_str()));
+    v.truncate(12);
+    Value::Array(v)
+}
+
+/// A saved search's last result, if any.
+pub fn load_search(dir: &Path, query: &str) -> Value {
+    fs::read_to_string(dir.join("reports").join("trends").join("search").join(format!("{}.json", slug(query)))).ok()
         .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({}))
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tags_and_slugs() {
+        assert_eq!(super::hashtag("Cold plunge!"), "coldplunge");
+        assert_eq!(super::slug("GLP-1 & muscle loss"), "glp-1-muscle-loss");
+    }
+
     #[test]
     fn rss() {
         let x = r#"<rss><channel><item><title><![CDATA[Rapamycin trial &amp; ageing]]></title><link>https://ex.com/a</link><pubDate>Mon, 21 Dec 2026 10:00:00 GMT</pubDate><source url="x">Nature</source></item><item><title>B</title><link>https://ex.com/b</link></item></channel></rss>"#;

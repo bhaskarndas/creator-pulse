@@ -150,14 +150,19 @@
 <main class="page" id="page-trends" hidden>
   <div class="page-head">
     <h2 class="page-title">Trend Radar <span class="muted" id="tr-when"></span></h2>
-    <div class="controls"><button class="btn" id="tr-scan" type="button">⚡ Scan now</button></div>
+    <div class="controls"><button class="btn ghost" id="tr-scan" type="button">⟳ Refresh</button></div>
   </div>
-  <p class="muted">Scans new research (PubMed, bioRxiv, medRxiv), clinical trials, world news, top Instagram and YouTube posts, and the wider web through your AI, across longevity, fitness, nutrition, Ayurveda, yoga and healthy homes, then writes news flashes, rising trends and content ideas. Rescans by itself every 12 hours while the app is open.</p>
+  <form class="tr-search" id="tr-search" role="search">
+    <input id="tr-q" type="search" placeholder="Search any topic — e.g. GLP-1 and muscle, cold plunge, AI in healthcare, Kerala travel" aria-label="Topic to search" autocomplete="off">
+    <button class="btn" type="submit">Search</button>
+  </form>
+  <div class="tr-recent" id="tr-recent"></div>
+  <p class="muted" id="tr-about">Searches the past week of open research (PubMed, bioRxiv, medRxiv), clinical trials, world news, Instagram hashtag posts, YouTube, and the wider web including X through your web-search AI, then writes news flashes, trends and content ideas. <b>My watchlist</b> rescans your usual areas every 12 hours while the app is open.</p>
   <div class="tr-filters" id="tr-filters" role="group" aria-label="Filter"></div>
   <section class="tr-flashes" id="tr-flashes"></section>
   <section class="grid">
     <article class="card"><h2>Rising trends</h2><ul class="insights" id="tr-trends"></ul></article>
-    <article class="card"><h2>What's working for longevity creators</h2><ul class="insights" id="tr-patterns"></ul></article>
+    <article class="card"><h2>What's working for creators</h2><ul class="insights" id="tr-patterns"></ul></article>
     <article class="card wide"><h2>Content ideas from this week</h2><ul class="insights" id="tr-ideas"></ul></article>
   </section>
   <details class="card"><summary>Sources this scan</summary><ul class="insights" id="tr-sources"></ul></details>
