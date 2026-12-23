@@ -66,7 +66,7 @@ function render() {
   $('#tr-when').textContent = '· ' + what + (when ? ' · ' + when.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + (TR.model ? ' · ' + TR.model : '') : ' · not scanned yet');
   const areas = [...new Set(flashes().map((f) => f.area).filter(Boolean))].slice(0, 8);
   const kinds = [['all', 'All'], ...areas.map((a) => ['area:' + a, a[0].toUpperCase() + a.slice(1)]),
-    ['trend', 'Search trends'], ['viral', 'Viral'], ['news', 'News'], ['social', 'Social'], ['web', 'Web + X'], ['research', 'Research'], ['preprint', 'Preprints'], ['trial', 'Trials']];
+    ['trend', 'Search trends'], ['viral', 'Viral'], ['interest', 'Wikipedia'], ['news', 'News'], ['social', 'Social'], ['web', 'Web + X'], ['research', 'Research'], ['preprint', 'Preprints'], ['trial', 'Trials']];
   $('#tr-filters').replaceChildren(...kinds.map(([k, label]) => {
     const b = el('button', null, label); b.type = 'button'; b.setAttribute('aria-pressed', String(trFilter === k));
     b.onclick = () => { trFilter = k; render(); }; return b;
@@ -80,7 +80,9 @@ function render() {
     while (mixed.length < 60 && queues.some((q) => q.length)) for (const q of queues) if (q.length) mixed.push(q.shift());
     const x = (i) => i.extra || {};
     fl = mixed.map((i) => ({ title: i.title, kind: i.kind, url: i.url, evidence: i.source,
-      summary: [i.date, x(i).traffic && x(i).traffic + ' searches', x(i).views && Math.round(x(i).views).toLocaleString('en-IN') + ' views', x(i).channel, x(i).news].filter(Boolean).join(' · ') }));
+      summary: [i.date, x(i).traffic && (String(x(i).traffic).includes('posts') ? x(i).traffic : x(i).traffic + ' searches'),
+        x(i).likes != null && (x(i).likes + ' likes'), x(i).account && '@' + x(i).account,
+        x(i).change_pct != null && Math.round(x(i).views_7d).toLocaleString('en-IN') + ' views this week (' + (x(i).change_pct >= 0 ? '+' : '') + x(i).change_pct.toFixed(0) + '%)', x(i).views && Math.round(x(i).views).toLocaleString('en-IN') + ' views', x(i).channel, x(i).news].filter(Boolean).join(' · ') }));
   }
   fl = fl.filter((f) => trFilter === 'all' || f.kind === trFilter || (trFilter.startsWith('area:') && f.area === trFilter.slice(5)));
   const box = $('#tr-flashes');
@@ -120,10 +122,23 @@ function trendingNow() {
   const items = TR.items || [];
   const gt = items.filter((i) => i.kind === 'trend');
   const yt = items.filter((i) => i.kind === 'viral');
-  $('#tr-now').hidden = !gt.length && !yt.length;
+  const wk = items.filter((i) => i.kind === 'interest');
+  const rise = TR.rising || [];
+  $('#tr-now').hidden = !gt.length && !yt.length && !wk.length && !rise.length;
   $('#tr-gt-note').textContent = trQuery ? '· matching your topic' : '· India and US, right now';
   const link = (text, url, extra) => { const a = el('a', null, text); a.href = '#'; a.onclick = (e) => { e.preventDefault(); openLink(url); }; if (extra) a.append(el('b', null, extra)); return a; };
   $('#tr-gt').replaceChildren(...(gt.length ? gt.slice(0, 30).map((i) => link(i.title, i.url, (i.extra || {}).traffic)) : [el('span', 'muted', 'Nothing trending for this topic right now.')]));
+  $('#tr-rise-note').textContent = TR.compared_with ? '· vs ' + new Date(TR.compared_with).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '· first scan, no comparison yet';
+  $('#tr-rise').replaceChildren(...(rise.length ? rise.slice(0, 20).map((r) => {
+    const tag = r.is_new && TR.compared_with ? ' new' : r.before ? ' ' + (r.count / r.before >= 1 ? '↑' : '↓') + (r.count / r.before).toFixed(1) + '×' : ' ×' + r.count;
+    const a = link(r.term, (r.urls || [])[0] || '#', tag); a.title = `${r.count} results mention it now` + (r.before ? `, ${r.before} last scan` : ''); return a;
+  }) : [el('span', 'muted', 'Appears after a scan.')]));
+  $('#tr-wiki').replaceChildren(...(wk.length ? wk.slice(0, 10).map((i) => {
+    const x = i.extra || {}; const li = el('li'); li.append(link(i.title, i.url));
+    const ch = x.change_pct || 0;
+    li.append(el('span', null, ` · ${Math.round(x.views_7d || 0).toLocaleString('en-IN')} views · ${ch >= 0 ? '▲' : '▼'} ${Math.abs(ch).toFixed(0)}%`));
+    return li;
+  }) : [el('li', 'muted', 'No matching Wikipedia article.')]));
   $('#tr-yt').replaceChildren(...yt.slice(0, 12).map((i) => {
     const li = el('li'); li.append(link(i.title, i.url));
     const x = i.extra || {}; li.append(el('span', null, ' · ' + [x.channel, x.views && Math.round(x.views).toLocaleString('en-IN') + ' views', x.region].filter(Boolean).join(' · ')));
@@ -138,7 +153,7 @@ function statusBar() {
     if (btnLabel) { const b = el('button', 'btn ghost', btnLabel); b.type = 'button'; b.onclick = onClick; w.append(b); }
     box.append(w);
   };
-  if (TR.analysis_error && /No AI connected/.test(TR.analysis_error)) add('No AI is connected, so you see raw results without summaries, trends or ideas.', 'Connect an AI', () => { location.hash = '#settings'; });
+  if (TR.analysis_error && /No AI connected/.test(TR.analysis_error)) add('No AI connected: you get trending searches, viral videos, rising topics and all results, but no written summaries or post ideas.', 'Connect an AI', () => { location.hash = '#settings'; });
   for (const s of TR.sources || []) {
     if (s.ok) continue;
     if (s.fix === 'youtube_login') add('YouTube: sign-in expired, so YouTube search and Trending are off. In Terminal run: ./target/release/igaudit youtube-login', null);

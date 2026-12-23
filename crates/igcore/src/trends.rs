@@ -12,6 +12,9 @@
 //! * Web-search AI (Perplexity, if connected) — the wider web, X and blogs, with sources
 //! * Google Trends "Trending now" RSS (India, US) — what people are searching right now
 //! * YouTube Trending chart (India, US)    — what's going viral on YouTube
+//! * Wikipedia page views (Wikimedia API) — what people are suddenly reading about
+//! * Mastodon (mastodon.social) and Bluesky — open social networks, free public APIs
+//! Without any AI, rising topics are found by counting words and phrases against the previous scan.
 //!
 //! X, Reddit and TikTok have no open access, so they are only reached through the web-search AI.
 //! Topics come from TRENDS_TOPICS in .env (comma-separated), with sensible defaults.
@@ -230,6 +233,141 @@ async fn web(dir: &Path, topic: Option<&str>) -> Result<Vec<Value>> {
         i["url"].as_str().unwrap_or(""), i["date"].as_str().unwrap_or(""), json!({"why": i["why"], "area": i["area"]}))).collect())
 }
 
+// ---------------------------------------------------------------- free, AI-free sources
+
+/// Wikipedia interest: last 7 days of page views vs the 7 before, per article.
+async fn wikipedia(t: &[String]) -> Result<Vec<Value>> {
+    let h = http();
+    let end = Utc::now().date_naive() - Duration::days(1);
+    let start = end - Duration::days(13);
+    let mut seen = std::collections::HashSet::new();
+    let mut out = vec![];
+    for q in t.iter().take(12) {
+        let os: Value = h.get("https://en.wikipedia.org/w/api.php")
+            .query(&[("action", "opensearch"), ("search", q.as_str()), ("limit", "1"), ("namespace", "0"), ("format", "json")])
+            .send().await?.json().await?;
+        let Some(title) = os[1][0].as_str().map(str::to_string) else { continue };
+        if !seen.insert(title.clone()) { continue; }
+        let art = title.replace(' ', "_");
+        let pv: Value = h.get(format!("https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/{}/daily/{}/{}",
+            crate::youtube::pct_encode(&art), start.format("%Y%m%d"), end.format("%Y%m%d"))).send().await?.json().await?;
+        let views: Vec<f64> = pv["items"].as_array().into_iter().flatten().filter_map(|d| d["views"].as_f64()).collect();
+        if views.len() < 8 { continue; }
+        let (prev, last) = views.split_at(views.len() - 7);
+        let (a, b) = (prev.iter().sum::<f64>(), last.iter().sum::<f64>());
+        let change = if a > 0.0 { (b - a) / a * 100.0 } else { 0.0 };
+        out.push(item("interest", "Wikipedia", &title, &format!("https://en.wikipedia.org/wiki/{art}"), &end.format("%Y-%m-%d").to_string(),
+            json!({"views_7d": b, "views_prev_7d": a, "change_pct": change, "query": q})));
+    }
+    out.sort_by(|x, y| y["extra"]["change_pct"].as_f64().unwrap_or(0.0).total_cmp(&x["extra"]["change_pct"].as_f64().unwrap_or(0.0)));
+    Ok(out)
+}
+
+fn strip_html(s: &str) -> String {
+    let t = Regex::new(r"<[^>]+>").unwrap().replace_all(s, " ");
+    t.replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Mastodon: trending hashtags (watchlist) or public posts on the topic's hashtag, most boosted first.
+async fn mastodon(query: Option<&str>, tags: &[String]) -> Result<Vec<Value>> {
+    let h = http();
+    let base = "https://mastodon.social";
+    let mut out = vec![];
+    let wanted: Vec<String> = match query { Some(q) => vec![hashtag(q)], None => tags.iter().take(6).cloned().collect() };
+    for tag in wanted.iter().filter(|t| t.len() >= 2) {
+        let v: Value = h.get(format!("{base}/api/v1/timelines/tag/{tag}")).query(&[("limit", "40")]).send().await?.json().await?;
+        let mut posts: Vec<Value> = v.as_array().cloned().unwrap_or_default();
+        posts.sort_by_key(|p| -(p["reblogs_count"].as_i64().unwrap_or(0) * 2 + p["favourites_count"].as_i64().unwrap_or(0)));
+        for p in posts.iter().take(6) {
+            let text: String = strip_html(p["content"].as_str().unwrap_or("")).chars().take(160).collect();
+            if text.is_empty() { continue; }
+            out.push(item("social", "Mastodon", &text, p["url"].as_str().unwrap_or(""), p["created_at"].as_str().unwrap_or(""),
+                json!({"likes": p["favourites_count"], "boosts": p["reblogs_count"], "replies": p["replies_count"], "account": p["account"]["acct"], "tag": tag})));
+        }
+    }
+    if query.is_none() {
+        let t: Value = h.get(format!("{base}/api/v1/trends/tags")).query(&[("limit", "20")]).send().await?.json().await?;
+        for tg in t.as_array().into_iter().flatten() {
+            let uses: i64 = tg["history"].as_array().into_iter().flatten().take(2).filter_map(|d| d["uses"].as_str()?.parse::<i64>().ok()).sum();
+            out.push(item("trend", "Mastodon trending", &format!("#{}", tg["name"].as_str().unwrap_or("")), tg["url"].as_str().unwrap_or(""), "",
+                json!({"traffic": format!("{uses} posts in 2 days")})));
+        }
+    }
+    Ok(out)
+}
+
+/// Bluesky public search (top posts). Bluesky sometimes limits unauthenticated search; then this source reports why.
+async fn bluesky(t: &[String], query: Option<&str>) -> Result<Vec<Value>> {
+    let h = http();
+    let qs: Vec<String> = match query { Some(q) => vec![q.to_string()], None => t.iter().take(4).cloned().collect() };
+    let since = (Utc::now() - Duration::days(7)).format("%Y-%m-%dT00:00:00Z").to_string();
+    let mut out = vec![];
+    for q in qs {
+        let r = h.get("https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts")
+            .query(&[("q", q.as_str()), ("sort", "top"), ("limit", "15"), ("since", since.as_str()), ("lang", "en")]).send().await?;
+        if !r.status().is_success() { anyhow::bail!("Bluesky search answered {} (it may need a sign-in now)", r.status()); }
+        let v: Value = r.json().await?;
+        for p in v["posts"].as_array().into_iter().flatten() {
+            let text: String = p["record"]["text"].as_str().unwrap_or("").chars().take(160).collect();
+            let handle = p["author"]["handle"].as_str().unwrap_or("");
+            let rkey = p["uri"].as_str().unwrap_or("").rsplit('/').next().unwrap_or("");
+            if text.is_empty() || handle.is_empty() { continue; }
+            out.push(item("social", "Bluesky", &text, &format!("https://bsky.app/profile/{handle}/post/{rkey}"), p["indexedAt"].as_str().unwrap_or(""),
+                json!({"likes": p["likeCount"], "reposts": p["repostCount"], "replies": p["replyCount"], "account": handle, "query": q})));
+        }
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------- rising topics without AI
+
+const STOP: &str = "a an and are as at be by for from has have how in is it its of on or that the this to was were will with you your new study shows says said can may more than after about into over why what when who are not but all also just one two first last week year years day days top best video videos news report latest via amp https http com www";
+
+/// Count words and two-word phrases across item titles.
+pub fn term_counts(items: &[Value]) -> std::collections::HashMap<String, (u32, Vec<String>)> {
+    let stop: std::collections::HashSet<&str> = STOP.split(' ').collect();
+    let mut m: std::collections::HashMap<String, (u32, Vec<String>)> = Default::default();
+    for i in items {
+        let title = i["title"].as_str().unwrap_or("");
+        let url = i["url"].as_str().unwrap_or("").to_string();
+        let words: Vec<String> = title.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '-')
+            .filter(|w| w.len() > 2 && !stop.contains(w) && !w.chars().all(|c| c.is_ascii_digit())).map(str::to_string).collect();
+        let mut seen = std::collections::HashSet::new();
+        let grams = words.iter().cloned().chain(words.windows(2).map(|w| format!("{} {}", w[0], w[1])));
+        for g in grams {
+            if !seen.insert(g.clone()) { continue; }
+            let e = m.entry(g).or_default();
+            e.0 += 1;
+            if e.1.len() < 3 && !url.is_empty() { e.1.push(url.clone()); }
+        }
+    }
+    m
+}
+
+/// Phrases that appear in several sources now, scored against the previous scan's counts.
+pub fn rising(items: &[Value], prev: &Value, exclude: &[String]) -> (Vec<Value>, Value) {
+    let now = term_counts(items);
+    let ex: Vec<String> = exclude.iter().map(|e| e.to_lowercase()).collect();
+    let mut v: Vec<Value> = now.iter().filter(|(k, (c, _))| *c >= 3 && !ex.iter().any(|e| e == *k)).map(|(k, (c, urls))| {
+        let before = prev[k].as_u64().unwrap_or(0) as f64;
+        let c = *c as f64;
+        let bigram = k.contains(' ');
+        let score = c * if bigram { 1.6 } else { 1.0 } * if before == 0.0 { 1.5 } else { (c / before).clamp(0.3, 4.0) };
+        json!({"term": k, "count": c, "before": before, "score": score, "is_new": before == 0.0, "urls": urls})
+    }).collect();
+    v.sort_by(|a, b| b["score"].as_f64().unwrap_or(0.0).total_cmp(&a["score"].as_f64().unwrap_or(0.0)));
+    // drop single words already covered by a stronger two-word phrase
+    let mut keep: Vec<Value> = vec![];
+    for t in v {
+        let term = t["term"].as_str().unwrap_or("").to_string();
+        if !term.contains(' ') && keep.iter().any(|k| k["term"].as_str().unwrap_or("").split(' ').any(|w| w == term)) { continue; }
+        keep.push(t);
+        if keep.len() >= 20 { break; }
+    }
+    let counts: serde_json::Map<String, Value> = now.into_iter().filter(|(_, (c, _))| *c >= 2).map(|(k, (c, _))| (k, json!(c))).collect();
+    (keep, Value::Object(counts))
+}
+
 // ---------------------------------------------------------------- the agent
 
 const ANALYST: &str = "You are the Trend Radar inside Creator Pulse for Bhaskar Das, a longevity fitness coach (Instagram \
@@ -290,11 +428,12 @@ async fn run(dir: &Path, query: Option<&str>) -> Result<Value> {
         }
         None => (topics(&s), list(&s, "TRENDS_NEWS", DEFAULT_NEWS), list(&s, "TRENDS_HASHTAGS", DEFAULT_TAGS), list(&s, "TRENDS_YOUTUBE", DEFAULT_YT)),
     };
-    let (a, b, c, d, e, f, g, h, i) = tokio::join!(pubmed(&t), preprints(&t), trials(&t), news(&nq), instagram(dir, &tags), youtube(dir, &yq), web(dir, query),
-        google_trends(query), youtube_viral(dir, query));
+    let (a, b, c, d, e, f, g, h, i, w, m, bs) = tokio::join!(pubmed(&t), preprints(&t), trials(&t), news(&nq), instagram(dir, &tags), youtube(dir, &yq), web(dir, query),
+        google_trends(query), youtube_viral(dir, query), wikipedia(&t), mastodon(query, &tags), bluesky(&t, query));
     let mut items = vec![];
     let mut sources = vec![];
-    for (name, r) in [("Google Trends", h), ("YouTube Trending", i), ("News", d), ("YouTube search", f), ("Instagram hashtags", e),
+    for (name, r) in [("Google Trends", h), ("YouTube Trending", i), ("Wikipedia interest", w), ("News", d), ("YouTube search", f),
+                      ("Mastodon", m), ("Bluesky", bs), ("Instagram hashtags", e),
                       ("Wider web + X (AI search)", g), ("PubMed", a), ("bioRxiv/medRxiv", b), ("ClinicalTrials.gov", c)] {
         match r {
             Ok(v) => { sources.push(json!({"name": name, "ok": true, "count": v.len()})); items.extend(v); }
@@ -312,7 +451,17 @@ async fn run(dir: &Path, query: Option<&str>) -> Result<Value> {
         }
     }
     let now = Utc::now().with_timezone(&ist());
-    let mut out = json!({"scanned_at": now.to_rfc3339(), "query": query, "topics": t, "sources": sources, "items": items});
+    // rising topics without AI: compare with the previous scan of the same view
+    let prev_file = match query {
+        Some(q) => dir.join("reports").join("trends").join("search").join(format!("{}.json", slug(q))),
+        None => dir.join("reports").join("trends").join("latest.json"),
+    };
+    let prev: Value = fs::read_to_string(&prev_file).ok().and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(json!({}));
+    let mut exclude: Vec<String> = query.map(|q| q.to_lowercase().split_whitespace().map(str::to_string).chain([q.to_lowercase()]).collect()).unwrap_or_default();
+    exclude.extend(["longevity".to_string()].into_iter().filter(|_| query.is_none()));
+    let (rise, term_counts) = rising(&items, &prev["term_counts"], &exclude);
+    let mut out = json!({"scanned_at": now.to_rfc3339(), "query": query, "topics": t, "sources": sources, "items": items,
+                         "rising": rise, "term_counts": term_counts, "compared_with": prev["scanned_at"]});
 
     // AI synthesis (skipped gracefully if no AI is connected)
     let compact: Vec<Value> = out["items"].as_array().unwrap().iter().map(|i| json!({"k": i["kind"], "s": i["source"], "t": i["title"], "u": i["url"], "d": i["date"], "x": i["extra"]})).collect();
@@ -377,6 +526,18 @@ pub fn load_search(dir: &Path, query: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rising_terms() {
+        use serde_json::json;
+        let items: Vec<_> = ["Rapamycin extends lifespan in dogs", "Rapamycin trial in older adults", "Rapamycin side effects explained", "Cold plunge myths"]
+            .iter().map(|t| json!({"title": t, "url": "https://x"})).collect();
+        let (r, counts) = super::rising(&items, &json!({}), &[]);
+        assert_eq!(r[0]["term"], "rapamycin");
+        assert_eq!(counts["rapamycin"], 3);
+        let (r2, _) = super::rising(&items, &json!({"rapamycin": 1}), &[]);
+        assert!(r2[0]["score"].as_f64().unwrap() > r[0]["score"].as_f64().unwrap());
+    }
+
     #[test]
     fn trends_rss() {
         let x = r#"<rss xmlns:ht="x"><channel><item><title>creatine</title><ht:approx_traffic>20,000+</ht:approx_traffic><pubDate>Wed, 23 Dec 2026 10:00:00 -0800</pubDate><ht:news_item><ht:news_item_title>Creatine for brain health</ht:news_item_title><ht:news_item_url>https://ex.com/n</ht:news_item_url></ht:news_item></item></channel></rss>"#;

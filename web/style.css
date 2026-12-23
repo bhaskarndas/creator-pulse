@@ -224,6 +224,7 @@ dialog#settings-dlg::backdrop{background:rgba(11,19,32,.45)}
 .tr-status .warn{background:var(--panel);border:1px solid var(--line);border-left:4px solid #f0b429;border-radius:10px;padding:8px 12px;font-size:13px;display:flex;gap:10px;align-items:center;justify-content:space-between}
 .tr-status .warn button{font:inherit;font-size:12px;white-space:nowrap}
 .tr-now{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px}
+.tr-now .card:empty{display:none}
 @media (max-width:900px){.tr-now{grid-template-columns:1fr}}
 .tr-chips{display:flex;flex-wrap:wrap;gap:6px}
 .tr-chips a{font-size:13px;border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--fg);text-decoration:none;background:var(--bg)}
