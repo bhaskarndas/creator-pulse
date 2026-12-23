@@ -1,0 +1,289 @@
+//! Sign-in for the Creator Pulse app (desktop app and local server).
+//!
+//! Works today, with nothing to set up:
+//! * Email + password: a local account; the password is stored only as an Argon2 hash in auth.json.
+//! * Google: reuses the YouTube OAuth client (YT_CLIENT_ID / YT_CLIENT_SECRET), scopes openid email profile.
+//!
+//! Switch on by adding keys to .env (each provider's own developer console; redirect URL
+//! http://127.0.0.1:8766/callback):
+//! * Microsoft  AUTH_MICROSOFT_CLIENT_ID / _SECRET
+//! * GitHub     AUTH_GITHUB_CLIENT_ID / _SECRET
+//! * LinkedIn   AUTH_LINKEDIN_CLIENT_ID / _SECRET   (a separate app with "Sign In with LinkedIn using OpenID Connect")
+//! * Facebook   AUTH_FACEBOOK_CLIENT_ID / _SECRET
+//! * Phone      TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_VERIFY_SID (Twilio Verify: SMS or WhatsApp codes)
+//! * Apple      needs an Apple Developer account and a signed client secret; listed, not enabled yet.
+//!
+//! Who may sign in: the first account created is the owner. Later sign-ins must be that email, or one
+//! listed in AUTH_ALLOWED_EMAILS (comma-separated). Sessions last 30 days.
+
+use anyhow::{anyhow, bail, Context, Result};
+use argon2::{password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString}, Argon2};
+use chrono::{Duration, Utc};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
+    path::{Path, PathBuf},
+};
+
+use crate::youtube::pct_encode;
+use crate::Settings;
+
+const REDIRECT: &str = "http://127.0.0.1:8766/callback";
+
+struct Provider { id: &'static str, name: &'static str, auth: &'static str, token: &'static str, user: &'static str, scope: &'static str, key: &'static str }
+
+const PROVIDERS: &[Provider] = &[
+    Provider { id: "google", name: "Google", auth: "https://accounts.google.com/o/oauth2/v2/auth", token: "https://oauth2.googleapis.com/token", user: "https://openidconnect.googleapis.com/v1/userinfo", scope: "openid email profile", key: "GOOGLE" },
+    Provider { id: "microsoft", name: "Microsoft", auth: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", token: "https://login.microsoftonline.com/common/oauth2/v2.0/token", user: "https://graph.microsoft.com/oidc/userinfo", scope: "openid email profile", key: "MICROSOFT" },
+    Provider { id: "github", name: "GitHub", auth: "https://github.com/login/oauth/authorize", token: "https://github.com/login/oauth/access_token", user: "https://api.github.com/user", scope: "read:user user:email", key: "GITHUB" },
+    Provider { id: "linkedin", name: "LinkedIn", auth: "https://www.linkedin.com/oauth/v2/authorization", token: "https://www.linkedin.com/oauth/v2/accessToken", user: "https://api.linkedin.com/v2/userinfo", scope: "openid profile email", key: "LINKEDIN" },
+    Provider { id: "facebook", name: "Facebook", auth: "https://www.facebook.com/v24.0/dialog/oauth", token: "https://graph.facebook.com/v24.0/oauth/access_token", user: "https://graph.facebook.com/me?fields=id,name,email", scope: "email public_profile", key: "FACEBOOK" },
+];
+
+fn store_path(dir: &Path) -> PathBuf { dir.join("auth.json") }
+
+fn load_store(dir: &Path) -> Value {
+    fs::read_to_string(store_path(dir)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({"users": [], "sessions": []}))
+}
+
+fn save_store(dir: &Path, v: &Value) -> Result<()> {
+    let p = store_path(dir);
+    fs::write(&p, serde_json::to_string_pretty(v)?)?;
+    #[cfg(unix)]
+    { use std::os::unix::fs::PermissionsExt; let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o600)); }
+    Ok(())
+}
+
+fn random_hex(n: usize) -> Result<String> {
+    let mut b = vec![0u8; n];
+    getrandom::fill(&mut b).map_err(|e| anyhow!("no randomness: {e}"))?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+fn client(s: &Settings, p: &Provider) -> Option<(String, String)> {
+    let id = s.get(&format!("AUTH_{}_CLIENT_ID", p.key)).map(str::to_string)
+        .or_else(|| if p.id == "google" { s.get("YT_CLIENT_ID").map(str::to_string) } else { None })?;
+    let secret = s.get(&format!("AUTH_{}_CLIENT_SECRET", p.key)).map(str::to_string)
+        .or_else(|| if p.id == "google" { s.get("YT_CLIENT_SECRET").map(str::to_string) } else { None })?;
+    Some((id, secret))
+}
+
+fn phone_ready(s: &Settings) -> bool {
+    ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_VERIFY_SID"].iter().all(|k| s.get(k).is_some())
+}
+
+fn norm_email(e: &str) -> String { e.trim().to_lowercase() }
+
+/// Is this email allowed to sign in? First account = owner; others need AUTH_ALLOWED_EMAILS.
+fn allowed(s: &Settings, store: &Value, email: &str) -> bool {
+    let users = store["users"].as_array().cloned().unwrap_or_default();
+    if users.is_empty() { return true; }
+    if users.iter().any(|u| u["email"].as_str() == Some(email)) { return true; }
+    s.get("AUTH_ALLOWED_EMAILS").unwrap_or("").split(',').map(norm_email).any(|a| a == email)
+}
+
+fn new_session(dir: &Path, store: &mut Value, email: &str, method: &str) -> Result<Value> {
+    let token = random_hex(32)?;
+    let now = Utc::now();
+    let sessions = store["sessions"].as_array_mut().unwrap();
+    sessions.retain(|x| x["expires"].as_str().is_some_and(|e| e > now.to_rfc3339().as_str()));
+    sessions.push(json!({"token": token, "email": email, "method": method, "created": now.to_rfc3339(), "expires": (now + Duration::days(30)).to_rfc3339()}));
+    save_store(dir, store)?;
+    let user = store["users"].as_array().unwrap().iter().find(|u| u["email"].as_str() == Some(email)).cloned().unwrap_or(json!({}));
+    Ok(json!({"ok": true, "token": token, "user": {"name": user["name"], "email": email}, "method": method}))
+}
+
+/// Create or update a user from a provider sign-in.
+fn upsert_user(store: &mut Value, email: &str, name: &str, method: &str) {
+    let users = store["users"].as_array_mut().unwrap();
+    if let Some(u) = users.iter_mut().find(|u| u["email"].as_str() == Some(email)) {
+        let ms = u["methods"].as_array_mut();
+        if let Some(ms) = ms { if !ms.iter().any(|m| m == method) { ms.push(json!(method)); } }
+        if u["name"].as_str().unwrap_or("").is_empty() && !name.is_empty() { u["name"] = json!(name); }
+    } else {
+        let role = if users.is_empty() { "owner" } else { "member" };
+        users.push(json!({"email": email, "name": name, "methods": [method], "role": role, "created": Utc::now().to_rfc3339()}));
+    }
+}
+
+pub fn status(dir: &Path, token: Option<&str>) -> Value {
+    let s = Settings::load(dir).unwrap_or_default();
+    let store = load_store(dir);
+    let now = Utc::now().to_rfc3339();
+    let session = token.and_then(|t| store["sessions"].as_array()?.iter().find(|x| x["token"].as_str() == Some(t) && x["expires"].as_str().is_some_and(|e| e > now.as_str())).cloned());
+    let user = session.as_ref().and_then(|se| store["users"].as_array()?.iter().find(|u| u["email"] == se["email"]).cloned());
+    let mut methods = vec![json!({"id": "password", "name": "Email and password", "enabled": true})];
+    for p in PROVIDERS { methods.push(json!({"id": p.id, "name": p.name, "enabled": client(&s, p).is_some()})); }
+    methods.push(json!({"id": "phone", "name": "Phone", "enabled": phone_ready(&s)}));
+    methods.push(json!({"id": "apple", "name": "Apple", "enabled": false, "note": "needs an Apple Developer account"}));
+    methods.push(json!({"id": "passkey", "name": "Passkey", "enabled": false, "note": "coming later"}));
+    json!({
+        "has_account": store["users"].as_array().is_some_and(|u| !u.is_empty()),
+        "signed_in": user.is_some(),
+        "user": user.map(|u| json!({"name": u["name"], "email": u["email"], "role": u["role"], "methods": u["methods"]})),
+        "methods": methods,
+    })
+}
+
+fn hash_password(pw: &str) -> Result<String> {
+    let mut salt = [0u8; 16];
+    getrandom::fill(&mut salt).map_err(|e| anyhow!("no randomness: {e}"))?;
+    let salt = SaltString::encode_b64(&salt).map_err(|e| anyhow!("{e}"))?;
+    Ok(Argon2::default().hash_password(pw.as_bytes(), &salt).map_err(|e| anyhow!("{e}"))?.to_string())
+}
+
+pub fn signup(dir: &Path, name: &str, email: &str, password: &str) -> Result<Value> {
+    let s = Settings::load(dir).unwrap_or_default();
+    let email = norm_email(email);
+    if !email.contains('@') { bail!("enter a valid email"); }
+    if password.chars().count() < 8 { bail!("use at least 8 characters for the password"); }
+    let mut store = load_store(dir);
+    if !allowed(&s, &store, &email) { bail!("this Creator Pulse belongs to someone else — ask the owner to add your email"); }
+    let users = store["users"].as_array_mut().unwrap();
+    if let Some(u) = users.iter().find(|u| u["email"].as_str() == Some(email.as_str())) {
+        if u["password"].is_string() { bail!("an account with this email exists — sign in instead"); }
+    }
+    let h = hash_password(password)?;
+    upsert_user(&mut store, &email, name.trim(), "password");
+    if let Some(u) = store["users"].as_array_mut().unwrap().iter_mut().find(|u| u["email"].as_str() == Some(email.as_str())) { u["password"] = json!(h); }
+    new_session(dir, &mut store, &email, "password")
+}
+
+pub fn login(dir: &Path, email: &str, password: &str) -> Result<Value> {
+    let email = norm_email(email);
+    let mut store = load_store(dir);
+    let hash = store["users"].as_array().unwrap().iter().find(|u| u["email"].as_str() == Some(email.as_str()))
+        .and_then(|u| u["password"].as_str().map(str::to_string));
+    let ok = hash.as_deref().and_then(|h| PasswordHash::new(h).ok())
+        .is_some_and(|ph| Argon2::default().verify_password(password.as_bytes(), &ph).is_ok());
+    if !ok { std::thread::sleep(std::time::Duration::from_millis(600)); bail!("email or password is wrong"); }
+    new_session(dir, &mut store, &email, "password")
+}
+
+pub fn logout(dir: &Path, token: &str) -> Result<Value> {
+    let mut store = load_store(dir);
+    store["sessions"].as_array_mut().unwrap().retain(|x| x["token"].as_str() != Some(token));
+    save_store(dir, &store)?;
+    Ok(json!({"ok": true}))
+}
+
+/// Browser sign-in with a provider: opens the system browser, waits for the callback on 127.0.0.1:8766.
+pub async fn oauth(dir: &Path, provider: &str) -> Result<Value> {
+    let s = Settings::load(dir)?;
+    let p = PROVIDERS.iter().find(|p| p.id == provider).ok_or_else(|| anyhow!("unknown sign-in provider"))?;
+    let (id, secret) = client(&s, p).ok_or_else(|| anyhow!("{} sign-in isn't set up yet — add AUTH_{}_CLIENT_ID and _SECRET to .env", p.name, p.key))?;
+    let state = random_hex(16)?;
+    let listener = TcpListener::bind("127.0.0.1:8766").context("port 8766 is busy — close other sign-in windows")?;
+    listener.set_nonblocking(false)?;
+    let mut url = format!("{}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={state}",
+        p.auth, pct_encode(&id), pct_encode(REDIRECT), pct_encode(p.scope));
+    if p.id == "google" { url.push_str("&prompt=select_account"); }
+    let _ = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(&url).spawn();
+
+    let (code, got_state) = tokio::task::spawn_blocking(move || -> Result<(String, String)> {
+        let (mut stream, _) = listener.accept()?;
+        let mut first = String::new();
+        BufReader::new(&stream).read_line(&mut first)?;
+        let q = first.split_whitespace().nth(1).unwrap_or("").split_once('?').map(|x| x.1).unwrap_or("").to_string();
+        let param = |k: &str| q.split('&').find_map(|kv| kv.strip_prefix(&format!("{k}="))).map(|v| v.replace('+', " ")).unwrap_or_default();
+        let ok = !param("code").is_empty();
+        let msg = if ok { "You're signed in to Creator Pulse. You can close this tab." } else { "Sign-in was cancelled. Close this tab and try again." };
+        let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><body style='font-family:system-ui;padding:40px'><h2>{msg}</h2></body></html>");
+        if !ok { bail!("sign-in was cancelled ({})", param("error")); }
+        Ok((param("code"), param("state")))
+    }).await??;
+    if got_state != state { bail!("sign-in didn't match this request — try again"); }
+
+    let http = reqwest::Client::new();
+    let tok: Value = http.post(p.token).header("Accept", "application/json")
+        .form(&[("grant_type", "authorization_code"), ("code", code.as_str()), ("redirect_uri", REDIRECT), ("client_id", &id), ("client_secret", &secret)])
+        .send().await?.json().await?;
+    let at = tok["access_token"].as_str().ok_or_else(|| anyhow!("{} didn't return a token: {}", p.name, tok["error_description"].as_str().or(tok["error"].as_str()).unwrap_or("unknown error")))?;
+    let me: Value = http.get(p.user).bearer_auth(at).header("User-Agent", "CreatorPulse").send().await?.json().await?;
+    let mut email = me["email"].as_str().map(norm_email).unwrap_or_default();
+    if email.is_empty() && p.id == "github" {
+        let es: Value = http.get("https://api.github.com/user/emails").bearer_auth(at).header("User-Agent", "CreatorPulse").send().await?.json().await?;
+        email = es.as_array().into_iter().flatten().find(|e| e["primary"] == true).and_then(|e| e["email"].as_str()).map(norm_email).unwrap_or_default();
+    }
+    if email.is_empty() { bail!("{} didn't share an email address", p.name); }
+    let name = me["name"].as_str().or(me["login"].as_str()).unwrap_or("").to_string();
+    let mut store = load_store(dir);
+    if !allowed(&s, &store, &email) { bail!("{email} isn't allowed on this Creator Pulse — the owner can add it to AUTH_ALLOWED_EMAILS"); }
+    upsert_user(&mut store, &email, &name, p.id);
+    new_session(dir, &mut store, &email, p.id)
+}
+
+fn twilio(s: &Settings) -> Result<(reqwest::Client, String, String, String)> {
+    if !phone_ready(s) { bail!("phone sign-in needs a Twilio Verify service — add TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_VERIFY_SID to .env"); }
+    Ok((reqwest::Client::new(), s.get("TWILIO_ACCOUNT_SID").unwrap().into(), s.get("TWILIO_AUTH_TOKEN").unwrap().into(), s.get("TWILIO_VERIFY_SID").unwrap().into()))
+}
+
+fn e164(n: &str) -> Result<String> {
+    let d: String = n.chars().filter(|c| c.is_ascii_digit() || *c == '+').collect();
+    if !d.starts_with('+') || d.len() < 9 { bail!("enter the number with its country code"); }
+    Ok(d)
+}
+
+pub async fn phone_start(dir: &Path, number: &str, channel: &str) -> Result<Value> {
+    let s = Settings::load(dir)?;
+    let (h, sid, tok, svc) = twilio(&s)?;
+    let to = e164(number)?;
+    let ch = if channel == "whatsapp" { "whatsapp" } else { "sms" };
+    let v: Value = h.post(format!("https://verify.twilio.com/v2/Services/{svc}/Verifications")).basic_auth(&sid, Some(&tok))
+        .form(&[("To", to.as_str()), ("Channel", ch)]).send().await?.json().await?;
+    if v["status"].as_str() != Some("pending") { bail!("couldn't send the code: {}", v["message"].as_str().unwrap_or("unknown error")); }
+    Ok(json!({"ok": true, "to": to, "channel": ch}))
+}
+
+pub async fn phone_verify(dir: &Path, number: &str, code: &str) -> Result<Value> {
+    let s = Settings::load(dir)?;
+    let (h, sid, tok, svc) = twilio(&s)?;
+    let to = e164(number)?;
+    let v: Value = h.post(format!("https://verify.twilio.com/v2/Services/{svc}/VerificationCheck")).basic_auth(&sid, Some(&tok))
+        .form(&[("To", to.as_str()), ("Code", code.trim())]).send().await?.json().await?;
+    if v["status"].as_str() != Some("approved") { bail!("that code didn't work — check it or ask for a new one"); }
+    // phone users are keyed by a pseudo-email so the same allow rules apply
+    let email = format!("{to}@phone");
+    let mut store = load_store(dir);
+    if !allowed(&s, &store, &email) { bail!("this number isn't allowed on this Creator Pulse — the owner can add {email} to AUTH_ALLOWED_EMAILS"); }
+    upsert_user(&mut store, &email, &to, "phone");
+    new_session(dir, &mut store, &email, "phone")
+}
+
+/// One entry point for the UI (desktop command and local server share it).
+pub async fn action(dir: &Path, name: &str, a: &Value) -> Result<Value> {
+    let st = |k: &str| a[k].as_str().unwrap_or("").to_string();
+    match name {
+        "status" => Ok(status(dir, a["token"].as_str())),
+        "signup" => signup(dir, &st("name"), &st("email"), &st("password")),
+        "login" => login(dir, &st("email"), &st("password")),
+        "logout" => logout(dir, &st("token")),
+        "oauth" => oauth(dir, &st("provider")).await,
+        "phone_start" => phone_start(dir, &st("number"), &st("channel")).await,
+        "phone_verify" => phone_verify(dir, &st("number"), &st("code")).await,
+        _ => bail!("unknown action"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn signup_login_logout() {
+        let d = std::env::temp_dir().join(format!("cp-auth-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(".env"), "").unwrap();
+        let r = super::signup(&d, "Bhaskar", "Me@Example.com", "correct horse").unwrap();
+        let tok = r["token"].as_str().unwrap().to_string();
+        assert!(super::status(&d, Some(&tok))["signed_in"].as_bool().unwrap());
+        assert!(super::login(&d, "me@example.com", "wrong pass").is_err());
+        assert!(super::login(&d, "me@example.com", "correct horse").is_ok());
+        assert!(super::signup(&d, "X", "other@example.com", "another one").is_err(), "second person needs to be allowed");
+        let raw = std::fs::read_to_string(d.join("auth.json")).unwrap();
+        assert!(!raw.contains("correct horse"));
+        super::logout(&d, &tok).unwrap();
+        assert!(!super::status(&d, Some(&tok))["signed_in"].as_bool().unwrap());
+        std::fs::remove_dir_all(&d).ok();
+    }
+}

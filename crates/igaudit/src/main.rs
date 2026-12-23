@@ -199,6 +199,13 @@ async fn trends_search(State(d): State<Dir>, Json(body): Json<Value>) -> impl In
     match r { Ok(v) => Json(v), Err(e) => Json(json!({"error": e.to_string()})) }
 }
 
+async fn auth(State(d): State<Dir>, axum::extract::Path(action): axum::extract::Path<String>, Json(body): Json<Value>) -> impl IntoResponse {
+    match igcore::auth::action(&d, &action, &body).await {
+        Ok(v) => Json(v),
+        Err(e) => Json(json!({"error": e.to_string()})),
+    }
+}
+
 async fn ai(State(d): State<Dir>, axum::extract::Path(action): axum::extract::Path<String>, Json(body): Json<Value>) -> impl IntoResponse {
     match igcore::ai::action(&d, &action, &body).await {
         Ok(v) => Json(v),
@@ -220,6 +227,7 @@ async fn serve(dir: PathBuf, port: u16) -> Result<()> {
         .route("/api/recommendations", get(recommendations))
         .route("/api/ask", post(ask))
         .route("/api/ai/:action", post(ai))
+        .route("/api/auth/:action", post(auth))
         .route("/api/trends", get(trends))
         .route("/api/trends/scan", post(trends_scan))
         .route("/api/trends/search", post(trends_search))

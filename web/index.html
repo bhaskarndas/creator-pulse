@@ -12,6 +12,60 @@
 <script src="vendor/chart.umd.min.js"></script>
 </head>
 <body>
+<div class="auth" id="auth" hidden>
+  <div class="auth-brand">
+    <div class="auth-logo"><svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#2f6fde"></rect><rect x="9" y="22" width="5" height="9" rx="1.5" fill="#fff"></rect><rect x="17.5" y="15" width="5" height="16" rx="1.5" fill="#fff"></rect><rect x="26" y="9" width="5" height="22" rx="1.5" fill="#9cc3ff"></rect></svg><span>Creator Pulse</span></div>
+    <div class="auth-pitch">
+      <h1>Every platform.<br>One pulse.</h1>
+      <p>Instagram, YouTube and LinkedIn growth, Trend Radar and your AI studio, in one place.</p>
+      <ul><li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#9cc3ff" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>Your data stays on your device</li><li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#9cc3ff" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>Read-only access to your accounts</li><li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#9cc3ff" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>Sign in once, stay signed in</li></ul>
+    </div>
+    <small>© 2026 Bhaskar Das Longevity</small>
+  </div>
+  <div class="auth-main">
+    <section class="auth-card" id="auth-home">
+      <div><h2 id="auth-title">Welcome back</h2><p class="muted"><span id="auth-sub">New to Creator Pulse?</span> <a href="#" id="auth-switch">Create an account</a></p></div>
+      <div class="auth-grid">
+        <button type="button" class="ab apple" data-m="apple"><svg width="16" height="18" viewBox="0 0 16 19" aria-hidden="true"><path fill="currentColor" d="M13.2 10.1c0-2.4 2-3.5 2-3.6-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.9-3.5.9-.7 0-1.8-.8-3-.8C3.7 4.8 2.2 5.7 1.4 7.2c-1.7 2.9-.4 7.2 1.2 9.6.8 1.2 1.8 2.5 3 2.4 1.2 0 1.7-.8 3.1-.8 1.5 0 1.9.8 3.1.8 1.3 0 2.1-1.2 2.9-2.4.9-1.3 1.3-2.6 1.3-2.7 0 0-2.5-1-2.8-4zM10.9 3.2c.6-.8 1.1-1.9 1-3-.9 0-2.1.6-2.7 1.4-.6.7-1.1 1.8-1 2.9 1 .1 2.1-.5 2.7-1.3z"></path></svg>Continue with Apple</button>
+        <button type="button" class="ab" data-m="google"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"></path><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"></path><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"></path><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"></path></svg>Continue with Google</button>
+        <button type="button" class="ab" data-m="microsoft"><svg width="16" height="16" viewBox="0 0 21 21" aria-hidden="true"><rect width="10" height="10" fill="#F25022"></rect><rect x="11" width="10" height="10" fill="#7FBA00"></rect><rect y="11" width="10" height="10" fill="#00A4EF"></rect><rect x="11" y="11" width="10" height="10" fill="#FFB900"></rect></svg>Microsoft</button>
+        <button type="button" class="ab fb" data-m="facebook"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M24 12a12 12 0 1 0-13.9 11.9v-8.4H7.1V12h3V9.4c0-3 1.8-4.7 4.5-4.7 1.3 0 2.7.2 2.7.2v2.9h-1.5c-1.5 0-2 .9-2 1.9V12h3.4l-.5 3.5h-2.9v8.4A12 12 0 0 0 24 12z"></path></svg>Facebook</button>
+        <button type="button" class="ab li" data-m="linkedin"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.4 20.5h-3.6v-5.6c0-1.3 0-3-1.8-3s-2.1 1.4-2.1 2.9v5.7H9.3V9h3.4v1.6c.5-.9 1.6-1.8 3.4-1.8 3.6 0 4.3 2.4 4.3 5.5v6.2zM5.3 7.4a2.1 2.1 0 1 1 0-4.2 2.1 2.1 0 0 1 0 4.2zM7.1 20.5H3.5V9h3.6v11.5z"></path></svg>LinkedIn</button>
+        <button type="button" class="ab" data-m="github"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.9 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"></path></svg>GitHub</button>
+        <button type="button" class="ab" data-m="phone"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"></rect><path d="M11 18h2"></path></svg>Phone number</button>
+        <button type="button" class="ab" data-m="passkey"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="4"></circle><path d="M2 21c0-3.9 3.1-7 7-7 1.4 0 2.7.4 3.8 1.1"></path><circle cx="18" cy="15" r="2.5"></circle><path d="M18 17.5V22M18 20h2"></path></svg>Passkey / Touch ID</button>
+      </div>
+      <div class="auth-or"><span></span>OR WITH EMAIL<span></span></div>
+      <form id="auth-form" class="auth-form">
+        <label id="auth-name-row" hidden>Name<input id="auth-name" type="text" autocomplete="name" placeholder="Your name"></label>
+        <label>Email<input id="auth-email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
+        <label>Password<input id="auth-pw" type="password" autocomplete="current-password" placeholder="At least 8 characters" required minlength="8"></label>
+        <label class="auth-check"><input type="checkbox" checked disabled>Keep me signed in for 30 days</label>
+        <button type="submit" class="btn" id="auth-go">Sign in</button>
+      </form>
+      <p class="auth-msg" id="auth-msg" role="alert"></p>
+      <p class="muted auth-fine">Creator Pulse only reads your accounts; it never posts for you. <a href="#" id="auth-privacy">Privacy</a></p>
+    </section>
+    <section class="auth-card" id="auth-phone" hidden>
+      <a href="#" id="auth-back">‹ All sign-in options</a>
+      <div id="auth-ph-1">
+        <h2>Sign in with your phone</h2>
+        <p class="muted">We'll send you a 6-digit code.</p>
+        <label>Mobile number<span class="auth-tel"><select id="auth-cc" aria-label="Country code"><option>+91</option><option>+1</option><option>+44</option><option>+971</option><option>+212</option></select><input id="auth-tel" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="98765 43210"></span></label>
+        <button type="button" class="btn" id="auth-sms">Send code by SMS</button>
+        <button type="button" class="ab wa" id="auth-wa">Send code on WhatsApp</button>
+      </div>
+      <div id="auth-ph-2" hidden>
+        <h2>Enter the 6-digit code</h2>
+        <p class="muted">Sent to <b id="auth-to"></b>.</p>
+        <input id="auth-code" class="auth-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" aria-label="Verification code">
+        <button type="button" class="btn" id="auth-verify">Verify and sign in</button>
+      </div>
+      <p class="auth-msg" id="auth-pmsg" role="alert"></p>
+    </section>
+  </div>
+</div>
+
 <header class="top">
   <div class="brand">
     <img src="icon.svg" alt="" width="36" height="36">
@@ -177,6 +231,10 @@
 <main class="page" id="page-settings" hidden>
   <div class="page-head"><h2 class="page-title">Settings</h2></div>
   <section class="card set-card">
+    <div class="set-row" id="acct-row">
+      <div><b>Account</b><span class="muted" id="acct-who">Not signed in</span></div>
+      <button type="button" class="btn ghost" id="acct-out">Sign out</button>
+    </div>
     <div class="set-row">
       <div><b>Appearance</b><span class="muted">Light, dark, or follow your Mac.</span></div>
       <div class="theme-pick" id="theme-pick" role="group" aria-label="Theme">
@@ -349,6 +407,7 @@
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <script src="app.js"></script>
+<script src="auth.js"></script>
 <script src="ai.js"></script>
 <script src="trends.js"></script>
 <script src="studio.js"></script>

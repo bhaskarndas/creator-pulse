@@ -14,6 +14,7 @@ pub mod youtube;
 pub mod linkedin;
 pub mod ai;
 pub mod trends;
+pub mod auth;
 pub mod studio;
 
 use anyhow::{anyhow, bail, Context, Result};
