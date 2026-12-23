@@ -17,6 +17,8 @@
 //!   igaudit update-now               month-to-date for all connected platforms
 //!   igaudit ai                       list AI connections (connect them in the app: Settings → AI connections)
 //!   igaudit trends [topic…]          Trend Radar: your watchlist, or any topic (research, trials, news, Instagram, YouTube, web)
+//!   igaudit threads-token            swap THREADS_TOKEN for a 60-day token (then it auto-refreshes)
+//!   igaudit threads [YYYY-MM]        Threads month → reports/threads/YYYY-MM.json
 //!   igaudit serve [--port 8000]      dashboard at http://localhost:8000
 //!   igaudit export                   write web/data.json for static hosting
 //!
@@ -81,6 +83,12 @@ async fn main() -> Result<()> {
             }
             if let Some(e) = v["analysis_error"].as_str() { println!("(no AI summary: {e})"); }
         }
+        "threads-token" => println!("{}", igcore::threads::refresh(&dir).await?),
+        "threads" => {
+            let ym = args.get(1).filter(|a| !a.starts_with('-')).cloned().unwrap_or_else(igcore::this_month);
+            let v = igcore::threads::monthly(&dir, &ym).await?;
+            println!("✓ Threads {ym}: {} views, {} posts, {} followers", v["totals"]["views"], v["totals"]["posts"], v["totals"]["followers"]);
+        }
         "csv" => igcore::csv(&dir)?,
         "run-monthly" => {
             println!("=== {} ===", chrono_now());
@@ -95,6 +103,9 @@ async fn main() -> Result<()> {
                 if let Err(e) = igcore::linkedin::monthly(&dir, &igcore::last_month()).await { println!("linkedin: {e}"); }
             }
             if let Err(e) = igcore::linkedin::import(&dir) { println!("linkedin import: {e}"); }
+            if igcore::threads::configured(&dir) {
+                if let Err(e) = igcore::threads::monthly(&dir, &igcore::last_month()).await { println!("threads: {e}"); }
+            }
         }
         "deep" => {
             let days = flag(&args, "--days").and_then(|d| d.parse().ok()).unwrap_or(90);
@@ -114,7 +125,7 @@ async fn main() -> Result<()> {
             println!("Wrote {} — upload the web/ folder to any static host.", out.display());
         }
         "serve" => serve(dir, flag(&args, "--port").and_then(|p| p.parse().ok()).unwrap_or(8000)).await?,
-        _ => println!("{}", include_str!("main.rs").lines().skip(2).take(21).map(|l| l.trim_start_matches("//!")).collect::<Vec<_>>().join("\n")),
+        _ => println!("{}", include_str!("main.rs").lines().skip(2).take(23).map(|l| l.trim_start_matches("//!")).collect::<Vec<_>>().join("\n")),
     }
     Ok(())
 }
@@ -199,6 +210,10 @@ async fn trends_search(State(d): State<Dir>, Json(body): Json<Value>) -> impl In
     match r { Ok(v) => Json(v), Err(e) => Json(json!({"error": e.to_string()})) }
 }
 
+async fn threads(State(d): State<Dir>) -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "no-store")], igcore::threads::load(&d).to_string())
+}
+
 async fn auth(State(d): State<Dir>, axum::extract::Path(action): axum::extract::Path<String>, Json(body): Json<Value>) -> impl IntoResponse {
     match igcore::auth::action(&d, &action, &body).await {
         Ok(v) => Json(v),
@@ -228,6 +243,7 @@ async fn serve(dir: PathBuf, port: u16) -> Result<()> {
         .route("/api/ask", post(ask))
         .route("/api/ai/:action", post(ai))
         .route("/api/auth/:action", post(auth))
+        .route("/api/threads", get(threads))
         .route("/api/trends", get(trends))
         .route("/api/trends/scan", post(trends_scan))
         .route("/api/trends/search", post(trends_search))

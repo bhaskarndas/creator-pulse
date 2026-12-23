@@ -403,7 +403,7 @@ async function updateNow(auto) {
     else { const r = await fetch('/api/update', { method: 'POST' }); log = (await r.json()).log; }
   } catch (e) { log = '✗ ' + (e.message || e); }
   DATA = await load(); DATA.months.sort((a, b) => a.month.localeCompare(b.month));
-  YT = await loadYT(); LI = await loadLI();
+  YT = await loadYT(); LI = await loadLI(); if (window.threadsLoad) await window.threadsLoad();
   if (DATA.months.length) { state.month = DATA.months[DATA.months.length - 1].month; controls(); }
   ytMonth = null; liMonth = null; showPage(page);
   btn.disabled = false; btn.textContent = old;
@@ -585,7 +585,7 @@ function linkedin() {
 }
 
 // ---------- pages ----------
-const PAGES = ['overview', 'instagram', 'youtube', 'linkedin', 'studio', 'trends', 'settings'];
+const PAGES = ['overview', 'instagram', 'youtube', 'linkedin', 'threads', 'studio', 'trends', 'settings'];
 let page = 'overview';
 function showPage(name, keepScroll) {
   page = PAGES.includes(name) ? name : 'overview';
@@ -597,6 +597,7 @@ function showPage(name, keepScroll) {
   if (page === 'overview') overview();
   if (page === 'youtube') youtube();
   if (page === 'linkedin') linkedin();
+  if (page === 'threads' && window.threadsShow) window.threadsShow();
   if (page === 'studio' && window.studioShow) window.studioShow();
   if (page === 'trends' && window.trendsShow) window.trendsShow();
   if (page === 'settings') { applyTheme(); if (window.aiCardsShow) window.aiCardsShow(); }
@@ -649,6 +650,15 @@ function overview() {
       ['New followers', '+' + n(+t.new_followers || 0)], ['Engagement rate', t.engagement_rate != null ? (+t.engagement_rate).toFixed(2) + '%' : '—'],
     ], '#linkedin'));
   } else cards.push(card('LinkedIn', 'Not connected', false, [['Followers, impressions', '—'], ['Engagement, best days', '—']], '#linkedin'));
+  const TH = window.THREADS || { months: [] };
+  const tm = TH.months[TH.months.length - 1];
+  if (tm) {
+    const t = tm.totals || {};
+    cards.push(card('Threads · @' + (tm.account.username || ''), 'Connected', true, [
+      ['Followers', t.followers != null ? n(+t.followers) : '—'], ['Views (month)', n(+t.views || 0)],
+      ['Posts', n(+t.posts || 0)], ['Engagement rate', t.engagement_rate != null ? (+t.engagement_rate).toFixed(2) + '%' : '—'],
+    ], '#threads'));
+  } else cards.push(card('Threads', 'Not connected', false, [['Followers, views', '—'], ['Likes, replies, reposts', '—']], '#threads'));
   $('#ov-platforms').replaceChildren(...cards);
 
   const fixes = RECS.flatMap((r) => (r.fixes || []).slice(0, 2).map((f) => `${r.handle}: ${f}`));
@@ -662,6 +672,7 @@ function overview() {
   RECS = await loadRecs();
   YT = await loadYT();
   LI = await loadLI();
+  if (window.threadsLoad) await window.threadsLoad();
   settingsSetup(); if (window.trendsSetup) window.trendsSetup(); askSetup(); tipsSetup(); reportsMenu(); analyseSetup(); updateSetup();
   if (!DATA.months.length) {
     document.querySelector('.ig-body').innerHTML = '<div class="empty">No reports yet. Run <code>./target/release/igaudit monthly</code> first.</div>';

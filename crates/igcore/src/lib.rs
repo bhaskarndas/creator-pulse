@@ -15,6 +15,7 @@ pub mod linkedin;
 pub mod ai;
 pub mod trends;
 pub mod auth;
+pub mod threads;
 pub mod studio;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -334,6 +335,16 @@ pub async fn update_now(dir: &Path) -> String {
             match youtube::monthly(dir, ym).await {
                 Ok(_) => log.push(format!("✓ YouTube {ym}")),
                 Err(e) => log.push(format!("• YouTube {ym}: {e}")),
+            }
+        }
+    }
+    if threads::configured(dir) {
+        let mut tms = vec![cur.clone()];
+        if !dir.join("reports").join("threads").join(format!("{prev}.json")).exists() { tms.insert(0, prev.clone()); }
+        for ym in &tms {
+            match threads::monthly(dir, ym).await {
+                Ok(_) => log.push(format!("✓ Threads {ym}")),
+                Err(e) => log.push(format!("• Threads {ym}: {e}")),
             }
         }
     }

@@ -93,13 +93,13 @@
   <a href="#instagram" data-page="instagram"><span class="ico">▣</span>Instagram</a>
   <a href="#youtube" data-page="youtube"><span class="ico">▶</span>YouTube</a>
   <a href="#linkedin" data-page="linkedin"><span class="ico">in</span>LinkedIn</a>
+  <a href="#threads" data-page="threads"><span class="ico">@</span>Threads</a>
   <div class="side-sep">Create</div>
   <a href="#studio" data-page="studio"><span class="ico">✎</span>Studio</a>
   <a href="#trends" data-page="trends"><span class="ico">⚡</span>Trend Radar <span class="nav-badge" id="tr-badge" hidden></span></a>
   <div class="side-sep">Coming later</div>
   <span class="soon"><span class="ico">f</span>Facebook</span>
   <span class="soon"><span class="ico">𝕏</span>X</span>
-  <span class="soon"><span class="ico">@</span>Threads</span>
   <div class="side-sep"></div>
   <a href="#settings" data-page="settings"><span class="ico">⚙</span>Settings</a>
 </nav>
@@ -290,6 +290,33 @@
   </section>
 </main>
 
+<main class="page" id="page-threads" hidden>
+  <div class="page-head">
+    <h2 class="page-title">Threads <span class="muted" id="th-account"></span></h2>
+    <div class="controls"><label id="th-month-wrap">Month <select id="th-month"></select></label></div>
+  </div>
+  <div id="th-body" hidden>
+    <section class="hero" id="th-hero"></section>
+    <section class="tiles" id="th-tiles"></section>
+    <section class="grid">
+      <article class="card wide"><h2>Daily views</h2><p class="muted">How often your posts were seen each day.</p><div class="chart"><canvas id="th-daily"></canvas></div></article>
+      <article class="card"><h2>Best posting days</h2><p class="muted">Average views per post by weekday.</p><div class="chart"><canvas id="th-weekday"></canvas></div></article>
+      <article class="card"><h2>What gets engagement</h2><p class="muted">Likes, replies, reposts and quotes this month.</p><div class="chart"><canvas id="th-eng"></canvas></div></article>
+    </section>
+    <section><h2 class="section-title">Top posts this month</h2><div class="posts" id="th-posts"></div></section>
+    <p class="muted" id="th-footer"></p>
+  </div>
+  <section class="card connect" id="th-connect">
+    <h2>Connect Threads</h2>
+    <p>Shows followers, views, likes, replies, reposts and quotes, your best posts and best days to post, read-only through Meta's Threads API.</p>
+    <ol>
+      <li>In your Meta app (developers.facebook.com → Social Audit Bhaskar) add the use case <b>Access the Threads API</b> with <b>threads_basic</b> and <b>threads_manage_insights</b>.</li>
+      <li>Under its Roles, add your Threads account as a <b>Threads tester</b>, then accept the invite in the Threads app: Settings → Account → Website permissions → Invites.</li>
+      <li>Generate a user token there, put it in <code>.env</code> as <code>THREADS_TOKEN</code>, and the use case's Threads app secret as <code>THREADS_APP_SECRET</code>.</li>
+      <li>Run <code>./target/release/igaudit threads-token</code> once (makes it last 60 days and keeps renewing), then press <b>↻ Update now</b>.</li>
+    </ol>
+  </section>
+</main>
 <main class="page" id="page-studio" hidden>
   <div class="page-head">
     <h2 class="page-title">Studio</h2>
@@ -410,6 +437,7 @@
 <script src="auth.js"></script>
 <script src="ai.js"></script>
 <script src="trends.js"></script>
+<script src="threads.js"></script>
 <script src="studio.js"></script>
 </body>
 </html>

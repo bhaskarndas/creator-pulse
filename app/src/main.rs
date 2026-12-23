@@ -86,6 +86,11 @@ async fn trends_search(query: String, cached: Option<bool>) -> Result<Value, Str
 }
 
 #[tauri::command]
+fn get_threads() -> Value {
+    igcore::threads::load(&dir())
+}
+
+#[tauri::command]
 async fn auth(action: String, args: Value) -> Result<Value, String> {
     igcore::auth::action(&dir(), &action, &args).await.map_err(|e| e.to_string())
 }
@@ -104,7 +109,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![get_reports, get_recommendations, ask, analyse, get_youtube, get_linkedin, update_now,
-            studio_info, studio_tool, studio_check, studio_write, studio_voice, ai, get_trends, trends_scan, trends_search, auth])
+            studio_info, studio_tool, studio_check, studio_write, studio_voice, ai, get_trends, trends_scan, trends_search, auth, get_threads])
         .run(tauri::generate_context!())
         .expect("error while running Creator Pulse");
 }
