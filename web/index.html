@@ -293,7 +293,7 @@
 <main class="page" id="page-threads" hidden>
   <div class="page-head">
     <h2 class="page-title">Threads <span class="muted" id="th-account"></span></h2>
-    <div class="controls"><label id="th-month-wrap">Month <select id="th-month"></select></label></div>
+    <div class="controls"><label id="th-acct-wrap">Account <select id="th-acct"></select></label><label id="th-month-wrap">Month <select id="th-month"></select></label></div>
   </div>
   <div id="th-body" hidden>
     <section class="hero" id="th-hero"></section>
@@ -312,7 +312,7 @@
     <ol>
       <li>In your Meta app (developers.facebook.com → Social Audit Bhaskar) add the use case <b>Access the Threads API</b> with <b>threads_basic</b> and <b>threads_manage_insights</b>.</li>
       <li>Under its Roles, add your Threads account as a <b>Threads tester</b>, then accept the invite in the Threads app: Settings → Account → Website permissions → Invites.</li>
-      <li>Generate a user token there, put it in <code>.env</code> as <code>THREADS_TOKEN</code>, and the use case's Threads app secret as <code>THREADS_APP_SECRET</code>.</li>
+      <li>Generate a user token there, put it in <code>.env</code> as <code>THREADS_TOKEN</code> (a second account's token as <code>THREADS_TOKEN_2</code>), and the use case's Threads app secret as <code>THREADS_APP_SECRET</code>.</li>
       <li>Run <code>./target/release/igaudit threads-token</code> once (makes it last 60 days and keeps renewing), then press <b>↻ Update now</b>.</li>
     </ol>
   </section>

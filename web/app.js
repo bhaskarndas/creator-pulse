@@ -651,13 +651,17 @@ function overview() {
     ], '#linkedin'));
   } else cards.push(card('LinkedIn', 'Not connected', false, [['Followers, impressions', '—'], ['Engagement, best days', '—']], '#linkedin'));
   const TH = window.THREADS || { months: [] };
-  const tm = TH.months[TH.months.length - 1];
-  if (tm) {
+  const latest = {};
+  for (const m of TH.months) { const u = m.account.username || ''; if (!latest[u] || m.month > latest[u].month) latest[u] = m; }
+  const tms = Object.values(latest);
+  if (tms.length) {
+    for (const tm of tms) {
     const t = tm.totals || {};
     cards.push(card('Threads · @' + (tm.account.username || ''), 'Connected', true, [
       ['Followers', t.followers != null ? n(+t.followers) : '—'], ['Views (month)', n(+t.views || 0)],
       ['Posts', n(+t.posts || 0)], ['Engagement rate', t.engagement_rate != null ? (+t.engagement_rate).toFixed(2) + '%' : '—'],
     ], '#threads'));
+    }
   } else cards.push(card('Threads', 'Not connected', false, [['Followers, views', '—'], ['Likes, replies, reposts', '—']], '#threads'));
   $('#ov-platforms').replaceChildren(...cards);
 

@@ -340,7 +340,7 @@ pub async fn update_now(dir: &Path) -> String {
     }
     if threads::configured(dir) {
         let mut tms = vec![cur.clone()];
-        if !dir.join("reports").join("threads").join(format!("{prev}.json")).exists() { tms.insert(0, prev.clone()); }
+        if threads::missing(dir, &prev) { tms.insert(0, prev.clone()); }
         for ym in &tms {
             match threads::monthly(dir, ym).await {
                 Ok(_) => log.push(format!("✓ Threads {ym}")),

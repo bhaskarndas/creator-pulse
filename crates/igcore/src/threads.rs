@@ -1,4 +1,4 @@
-//! Threads connector (Meta's Threads API). Same output shape as LinkedIn: reports/threads/YYYY-MM.json.
+//! Threads connector (Meta's Threads API). Same output shape as LinkedIn: reports/threads/<username>/YYYY-MM.json, one folder per account.
 //!
 //! Setup (once): in the Meta app dashboard add the "Access the Threads API" use case with
 //! threads_basic + threads_manage_insights, add your Threads account as a Threads tester and accept the
@@ -16,8 +16,13 @@ use crate::{ist, Settings};
 
 fn host(s: &Settings) -> String { format!("https://{}/v1.0", s.get("THREADS_API_HOST").unwrap_or("graph.threads.net")) }
 
+/// Token slots in .env: THREADS_TOKEN (first account), THREADS_TOKEN_2 (second account).
+pub const SLOTS: [&str; 2] = ["THREADS_TOKEN", "THREADS_TOKEN_2"];
+
+fn slots(s: &Settings) -> Vec<&'static str> { SLOTS.iter().copied().filter(|k| s.get(k).is_some()).collect() }
+
 pub fn configured(dir: &Path) -> bool {
-    Settings::load(dir).map(|s| s.get("THREADS_TOKEN").is_some()).unwrap_or(false)
+    Settings::load(dir).map(|s| !slots(&s).is_empty()).unwrap_or(false)
 }
 
 async fn get(s: &Settings, token: &str, path: &str, q: &[(&str, String)]) -> Result<Value> {
@@ -34,7 +39,16 @@ async fn get(s: &Settings, token: &str, path: &str, q: &[(&str, String)]) -> Res
 /// Swap a short-lived token for a 60-day one (needs THREADS_APP_SECRET), or refresh a long-lived one.
 pub async fn refresh(dir: &Path) -> Result<String> {
     let s = Settings::load(dir)?;
-    let token = s.get("THREADS_TOKEN").ok_or_else(|| anyhow!("Add THREADS_TOKEN to .env first"))?.to_string();
+    let ks = slots(&s);
+    if ks.is_empty() { return Err(anyhow!("Add THREADS_TOKEN (and THREADS_TOKEN_2 for a second account) to .env first")); }
+    let mut out = vec![];
+    for k in ks { out.push(format!("{k}: {}", refresh_one(dir, k).await?)); }
+    Ok(out.join("\n"))
+}
+
+async fn refresh_one(dir: &Path, key: &str) -> Result<String> {
+    let s = Settings::load(dir)?;
+    let token = s.get(key).ok_or_else(|| anyhow!("Add {key} to .env first"))?.to_string();
     let base = format!("https://{}", s.get("THREADS_API_HOST").unwrap_or("graph.threads.net"));
     let h = reqwest::Client::new();
     // try refresh (works for long-lived tokens older than 24h), else exchange (short-lived)
@@ -44,7 +58,7 @@ pub async fn refresh(dir: &Path) -> Result<String> {
     } else { v };
     match v["access_token"].as_str() {
         Some(t) => {
-            set_env_line(dir, "THREADS_TOKEN", t)?;
+            set_env_line(dir, key, t)?;
             let days = v["expires_in"].as_i64().unwrap_or(0) / 86400;
             Ok(format!("✓ Threads token saved (valid ~{days} days, refreshed on every pull)"))
         }
@@ -52,12 +66,30 @@ pub async fn refresh(dir: &Path) -> Result<String> {
     }
 }
 
-fn out(dir: &Path, ym: &str) -> PathBuf { dir.join("reports").join("threads").join(format!("{ym}.json")) }
+fn root(dir: &Path) -> PathBuf { dir.join("reports").join("threads") }
+fn out(dir: &Path, user: &str, ym: &str) -> PathBuf { root(dir).join(user).join(format!("{ym}.json")) }
 
+/// True if some connected account has no file for this month yet.
+pub fn missing(dir: &Path, ym: &str) -> bool {
+    let n = Settings::load(dir).map(|s| slots(&s).len()).unwrap_or(0);
+    let have = fs::read_dir(root(dir)).into_iter().flatten().flatten().filter(|e| e.path().join(format!("{ym}.json")).exists()).count();
+    have < n
+}
+
+/// Pull one month for every connected Threads account. Returns one report per account.
 pub async fn monthly(dir: &Path, ym: &str) -> Result<Value> {
-    let _ = refresh(dir).await; // keep the token alive; harmless if it is already fresh
     let s = Settings::load(dir)?;
-    let token = s.get("THREADS_TOKEN").ok_or_else(|| anyhow!("Add THREADS_TOKEN to .env (see `igaudit threads-token`)"))?.to_string();
+    let ks = slots(&s);
+    if ks.is_empty() { return Err(anyhow!("Add THREADS_TOKEN to .env (see `igaudit threads-token`)")); }
+    let mut all = vec![];
+    for k in ks { all.push(monthly_one(dir, k, ym).await.map_err(|e| anyhow!("{k}: {e}"))?); }
+    Ok(Value::Array(all))
+}
+
+async fn monthly_one(dir: &Path, key: &str, ym: &str) -> Result<Value> {
+    let _ = refresh_one(dir, key).await; // keep the token alive; harmless if it is already fresh
+    let s = Settings::load(dir)?;
+    let token = s.get(key).ok_or_else(|| anyhow!("{key} missing"))?.to_string();
     let first = NaiveDate::parse_from_str(&format!("{ym}-01"), "%Y-%m-%d").map_err(|_| anyhow!("month must be YYYY-MM"))?;
     let next = first.checked_add_months(chrono::Months::new(1)).unwrap();
     let now = Utc::now();
@@ -123,15 +155,21 @@ pub async fn monthly(dir: &Path, ym: &str) -> Result<Value> {
                    "engagements": eng, "posts": rows.len(), "engagement_rate": if views > 0.0 { Some(eng / views * 100.0) } else { None }},
         "daily": daily, "posts": rows,
     });
-    let p = out(dir, ym);
+    let user: String = me["username"].as_str().unwrap_or("account").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '.').collect();
+    let p = out(dir, &user, ym);
     fs::create_dir_all(p.parent().unwrap())?;
     fs::write(&p, serde_json::to_string_pretty(&v)?)?;
     Ok(v)
 }
 
 pub fn load(dir: &Path) -> Value {
-    let d = dir.join("reports").join("threads");
-    let mut files: Vec<PathBuf> = fs::read_dir(&d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
+    let d = root(dir);
+    let mut files: Vec<PathBuf> = vec![];
+    for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() { files.extend(fs::read_dir(&p).into_iter().flatten().flatten().map(|e| e.path())); } else { files.push(p); }
+    }
+    files.retain(|p| p.extension().is_some_and(|e| e == "json"));
     files.sort();
     let months: Vec<Value> = files.iter().filter_map(|p| serde_json::from_str(&fs::read_to_string(p).ok()?).ok()).collect();
     json!({"configured": configured(dir), "months": months})

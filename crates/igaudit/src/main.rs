@@ -18,7 +18,7 @@
 //!   igaudit ai                       list AI connections (connect them in the app: Settings → AI connections)
 //!   igaudit trends [topic…]          Trend Radar: your watchlist, or any topic (research, trials, news, Instagram, YouTube, web)
 //!   igaudit threads-token            swap THREADS_TOKEN for a 60-day token (then it auto-refreshes)
-//!   igaudit threads [YYYY-MM]        Threads month → reports/threads/YYYY-MM.json
+//!   igaudit threads [YYYY-MM]        Threads month → reports/threads/<user>/YYYY-MM.json
 //!   igaudit serve [--port 8000]      dashboard at http://localhost:8000
 //!   igaudit export                   write web/data.json for static hosting
 //!
@@ -87,7 +87,9 @@ async fn main() -> Result<()> {
         "threads" => {
             let ym = args.get(1).filter(|a| !a.starts_with('-')).cloned().unwrap_or_else(igcore::this_month);
             let v = igcore::threads::monthly(&dir, &ym).await?;
-            println!("✓ Threads {ym}: {} views, {} posts, {} followers", v["totals"]["views"], v["totals"]["posts"], v["totals"]["followers"]);
+            for a in v.as_array().into_iter().flatten() {
+                println!("✓ Threads @{} {ym}: {} views, {} posts, {} followers", a["account"]["username"].as_str().unwrap_or(""), a["totals"]["views"], a["totals"]["posts"], a["totals"]["followers"]);
+            }
         }
         "csv" => igcore::csv(&dir)?,
         "run-monthly" => {

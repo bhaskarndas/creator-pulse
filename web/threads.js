@@ -1,7 +1,7 @@
 // Creator Pulse — Threads page. Uses $, TAURI, n, label, delta, chart, COL and openLink from app.js.
 // Everything from the API goes in as text, never as HTML.
 (() => {
-  let TH = { configured: false, months: [] }, thMonth = null;
+  let TH = { configured: false, months: [] }, thMonth = null, thUser = null;
 
   window.threadsLoad = async () => {
     if (TAURI()) { try { TH = await TAURI().invoke('get_threads'); } catch (_) {} }
@@ -14,9 +14,16 @@
 
   window.threadsShow = async () => {
     await window.threadsLoad();
-    const list = TH.months || [];
+    const all = TH.months || [];
+    const users = [...new Set(all.map((m) => m.account.username || ''))];
+    if (!users.includes(thUser)) thUser = users[0];
+    const list = all.filter((m) => (m.account.username || '') === thUser);
     const has = list.length > 0;
     $('#th-body').hidden = !has; $('#th-connect').hidden = has; $('#th-month-wrap').hidden = !has;
+    $('#th-acct-wrap').hidden = users.length < 2;
+    const as = $('#th-acct');
+    as.replaceChildren(...users.map((u) => new Option('@' + u, u)));
+    as.value = thUser || ''; as.onchange = () => { thUser = as.value; window.threadsShow(); };
     if (!has) { $('#th-account').textContent = ''; return; }
     if (!thMonth || !list.some((m) => m.month === thMonth)) thMonth = list[list.length - 1].month;
     const sel = $('#th-month');
