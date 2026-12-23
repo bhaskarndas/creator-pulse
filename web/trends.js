@@ -65,7 +65,7 @@ function render() {
   $('#tr-when').textContent = '· ' + what + (when ? ' · ' + when.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + (TR.model ? ' · ' + TR.model : '') : ' · not scanned yet');
   const areas = [...new Set(flashes().map((f) => f.area).filter(Boolean))].slice(0, 8);
   const kinds = [['all', 'All'], ...areas.map((a) => ['area:' + a, a[0].toUpperCase() + a.slice(1)]),
-    ['research', 'Research'], ['preprint', 'Preprints'], ['trial', 'Trials'], ['news', 'News'], ['social', 'Social'], ['web', 'Web']];
+    ['trend', 'Search trends'], ['viral', 'Viral'], ['news', 'News'], ['social', 'Social'], ['web', 'Web + X'], ['research', 'Research'], ['preprint', 'Preprints'], ['trial', 'Trials']];
   $('#tr-filters').replaceChildren(...kinds.map(([k, label]) => {
     const b = el('button', null, label); b.type = 'button'; b.setAttribute('aria-pressed', String(trFilter === k));
     b.onclick = () => { trFilter = k; render(); }; return b;
@@ -73,8 +73,13 @@ function render() {
   const isNew = (f) => !trQuery && fresh().includes(f);
   let fl = flashes();
   if (!fl.length && TR.items) {
-    // no AI summary: show the raw items as flashes so the radar still works
-    fl = TR.items.slice(0, 30).map((i) => ({ title: i.title, kind: i.kind, url: i.url, summary: i.source + (i.date ? ' · ' + i.date : ''), evidence: i.kind }));
+    // no AI summary: show the raw items, taking turns across sources so no one source crowds the rest out
+    const by = {}; for (const i of TR.items) (by[i.source] = by[i.source] || []).push(i);
+    const queues = Object.values(by); const mixed = [];
+    while (mixed.length < 60 && queues.some((q) => q.length)) for (const q of queues) if (q.length) mixed.push(q.shift());
+    const x = (i) => i.extra || {};
+    fl = mixed.map((i) => ({ title: i.title, kind: i.kind, url: i.url, evidence: i.source,
+      summary: [i.date, x(i).traffic && x(i).traffic + ' searches', x(i).views && Math.round(x(i).views).toLocaleString('en-IN') + ' views', x(i).channel, x(i).news].filter(Boolean).join(' · ') }));
   }
   fl = fl.filter((f) => trFilter === 'all' || f.kind === trFilter || (trFilter.startsWith('area:') && f.area === trFilter.slice(5)));
   const box = $('#tr-flashes');
@@ -95,6 +100,7 @@ function render() {
       return c;
     }));
   }
+  trendingNow(); statusBar();
   const A = TR.analysis || {};
   const li = (t) => el('li', null, t);
   $('#tr-trends').replaceChildren(...(A.trends || []).map((t) => li(`${t.momentum === 'rising' ? '↑' : t.momentum === 'fading' ? '↓' : '→'} ${t.topic}${t.area ? ' (' + t.area + ')' : ''} — ${t.signal || ''}`)));
@@ -107,6 +113,37 @@ function render() {
 function busy(on, label) {
   for (const b of [$('#tr-scan'), $('#tr-search button')]) b.disabled = on;
   $('#tr-scan').textContent = on ? (label || '⟳ Working…') : '⟳ Refresh';
+}
+
+function trendingNow() {
+  const items = TR.items || [];
+  const gt = items.filter((i) => i.kind === 'trend');
+  const yt = items.filter((i) => i.kind === 'viral');
+  $('#tr-now').hidden = !gt.length && !yt.length;
+  $('#tr-gt-note').textContent = trQuery ? '· matching your topic' : '· India and US, right now';
+  const link = (text, url, extra) => { const a = el('a', null, text); a.href = '#'; a.onclick = (e) => { e.preventDefault(); openLink(url); }; if (extra) a.append(el('b', null, extra)); return a; };
+  $('#tr-gt').replaceChildren(...(gt.length ? gt.slice(0, 30).map((i) => link(i.title, i.url, (i.extra || {}).traffic)) : [el('span', 'muted', 'Nothing trending for this topic right now.')]));
+  $('#tr-yt').replaceChildren(...yt.slice(0, 12).map((i) => {
+    const li = el('li'); li.append(link(i.title, i.url));
+    const x = i.extra || {}; li.append(el('span', null, ' · ' + [x.channel, x.views && Math.round(x.views).toLocaleString('en-IN') + ' views', x.region].filter(Boolean).join(' · ')));
+    return li;
+  }));
+}
+
+function statusBar() {
+  const box = $('#tr-status'); box.replaceChildren();
+  const add = (text, btnLabel, onClick) => {
+    const w = el('div', 'warn'); w.append(el('span', null, text));
+    if (btnLabel) { const b = el('button', 'btn ghost', btnLabel); b.type = 'button'; b.onclick = onClick; w.append(b); }
+    box.append(w);
+  };
+  if (TR.analysis_error && /No AI connected/.test(TR.analysis_error)) add('No AI is connected, so you see raw results without summaries, trends or ideas.', 'Connect an AI', () => { location.hash = '#settings'; });
+  for (const s of TR.sources || []) {
+    if (s.ok) continue;
+    if (s.fix === 'youtube_login') add('YouTube: sign-in expired, so YouTube search and Trending are off. In Terminal run: ./target/release/igaudit youtube-login', null);
+    else if (s.fix === 'connect_perplexity') add('Wider web and X: connect Perplexity to include them.', 'Connect', () => { location.hash = '#settings'; });
+    else if (s.fix === 'meta_review') add('Instagram: hashtag search needs Meta to approve "Instagram Public Content Access" for your app. Until then, Instagram trends come through the web search.', null);
+  }
 }
 
 async function scan(auto) {

@@ -236,3 +236,17 @@ pub async fn trending(dir: &Path, query: &str, days: i64, max: u32) -> Result<Ve
         "url": format!("https://www.youtube.com/watch?v={}", i["id"].as_str().unwrap_or_default()),
     })).collect())
 }
+
+/// YouTube's own "Trending" chart for a country (1 quota unit). category: "" for all, "26" Howto & Style, "17" Sports, "27" Education.
+pub async fn most_popular(dir: &Path, region: &str, category: &str, max: u32) -> Result<Vec<Value>> {
+    let s = Settings::load(dir)?;
+    let yt = Yt::new(&s).await?;
+    let mut q = vec![("part", "snippet,statistics".to_string()), ("chart", "mostPopular".into()), ("regionCode", region.into()), ("maxResults", max.to_string())];
+    if !category.is_empty() { q.push(("videoCategoryId", category.into())); }
+    let v = yt.get("https://www.googleapis.com/youtube/v3/videos", &q).await?;
+    Ok(v["items"].as_array().into_iter().flatten().map(|i| json!({
+        "title": i["snippet"]["title"], "channel": i["snippet"]["channelTitle"], "published": i["snippet"]["publishedAt"],
+        "views": i["statistics"]["viewCount"].as_str().and_then(|x| x.parse::<f64>().ok()),
+        "url": format!("https://www.youtube.com/watch?v={}", i["id"].as_str().unwrap_or_default()),
+    })).collect())
+}

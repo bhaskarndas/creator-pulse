@@ -10,6 +10,8 @@
 //! * Instagram hashtag search (Graph API, your own token) — top posts on longevity hashtags
 //! * YouTube search (your sign-in)       — most-viewed recent longevity videos
 //! * Web-search AI (Perplexity, if connected) — the wider web, X and blogs, with sources
+//! * Google Trends "Trending now" RSS (India, US) — what people are searching right now
+//! * YouTube Trending chart (India, US)    — what's going viral on YouTube
 //!
 //! X, Reddit and TikTok have no open access, so they are only reached through the web-search AI.
 //! Topics come from TRENDS_TOPICS in .env (comma-separated), with sensible defaults.
@@ -165,6 +167,52 @@ async fn youtube(dir: &Path, qs: &[String]) -> Result<Vec<Value>> {
     Ok(out)
 }
 
+/// Google Trends daily "Trending now" feed. Returns (title, traffic, link, related news headline, news url).
+pub fn parse_trends_rss(xml: &str) -> Vec<Value> {
+    let it = Regex::new(r"(?s)<item>(.*?)</item>").unwrap();
+    let tag = |b: &str, t: &str| Regex::new(&format!(r"(?s)<{t}[^>]*>(.*?)</{t}>")).unwrap().captures(b)
+        .map(|c| c[1].replace("<![CDATA[", "").replace("]]>", "").replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", "\"").trim().to_string())
+        .unwrap_or_default();
+    it.captures_iter(xml).map(|c| {
+        let b = &c[1];
+        json!({"title": tag(b, "title"), "traffic": tag(b, "ht:approx_traffic"), "date": tag(b, "pubDate"),
+               "news": tag(b, "ht:news_item_title"), "news_url": tag(b, "ht:news_item_url"), "picture": tag(b, "ht:picture")})
+    }).filter(|v| !v["title"].as_str().unwrap_or("").is_empty()).collect()
+}
+
+async fn google_trends(query: Option<&str>) -> Result<Vec<Value>> {
+    let h = http();
+    let words: Vec<String> = query.map(|q| q.to_lowercase().split_whitespace().filter(|w| w.len() > 2).map(str::to_string).collect()).unwrap_or_default();
+    let mut out = vec![];
+    for geo in ["IN", "US"] {
+        let xml = h.get("https://trends.google.com/trending/rss").query(&[("geo", geo)]).send().await?.text().await?;
+        for t in parse_trends_rss(&xml) {
+            let hay = format!("{} {}", t["title"].as_str().unwrap_or(""), t["news"].as_str().unwrap_or("")).to_lowercase();
+            if !words.is_empty() && !words.iter().any(|w| hay.contains(w.as_str())) { continue; }
+            let url = format!("https://trends.google.com/trends/explore?geo={geo}&q={}", crate::youtube::pct_encode(t["title"].as_str().unwrap_or("")));
+            out.push(item("trend", &format!("Google Trends {geo}"), t["title"].as_str().unwrap_or(""), &url, t["date"].as_str().unwrap_or(""),
+                json!({"traffic": t["traffic"], "news": t["news"], "news_url": t["news_url"], "geo": geo})));
+        }
+    }
+    Ok(out)
+}
+
+async fn youtube_viral(dir: &Path, query: Option<&str>) -> Result<Vec<Value>> {
+    let words: Vec<String> = query.map(|q| q.to_lowercase().split_whitespace().filter(|w| w.len() > 2).map(str::to_string).collect()).unwrap_or_default();
+    let mut out = vec![];
+    for (region, cat) in [("IN", ""), ("US", ""), ("IN", "26"), ("US", "26")] {
+        for v in crate::youtube::most_popular(dir, region, cat, 25).await? {
+            let t = v["title"].as_str().unwrap_or("");
+            if !words.is_empty() && !words.iter().any(|w| t.to_lowercase().contains(w.as_str())) { continue; }
+            if out.iter().any(|x: &Value| x["url"] == v["url"]) { continue; }
+            out.push(item("viral", &format!("YouTube Trending {region}"), t, v["url"].as_str().unwrap_or(""), v["published"].as_str().unwrap_or(""),
+                json!({"views": v["views"], "channel": v["channel"], "region": region, "category": if cat == "26" { "Howto & Style" } else { "All" }})));
+        }
+    }
+    out.truncate(40);
+    Ok(out)
+}
+
 /// The wider web (X, blogs, podcasts) through a web-search AI, if one is connected.
 async fn web(dir: &Path, topic: Option<&str>) -> Result<Vec<Value>> {
     let st = ai::status(dir);
@@ -191,26 +239,27 @@ Ayurveda, yoga and pranayama, and healthy homes; Ayurveda and yoga content works
 You get this week's raw items from research databases, news, trials and social media. \
 Use ONLY these items; every flash must cite the url of an item given. Be scientifically careful: say when a result is in \
 mice/cells, a preprint, or a small study; never overstate. Reply with JSON only, this shape:\n\
-{\"flashes\":[{\"title\":\"<=90 chars\",\"summary\":\"2 sentences, plain English\",\"kind\":\"research|preprint|trial|news|social|web\",\
-\"url\":\"...\",\"evidence\":\"human RCT|human observational|animal|cell|preprint|news|social\",\"why_it_matters\":\"1 line for his audience\",\
+{\"flashes\":[{\"title\":\"<=90 chars\",\"summary\":\"2 sentences, plain English\",\"kind\":\"trend|viral|news|social|web|research|preprint|trial\",\
+\"url\":\"...\",\"evidence\":\"search trend|viral video|human RCT|human observational|animal|cell|preprint|news|social\",\"why_it_matters\":\"1 line for his audience\",\
 \"content_idea\":\"a hook or post idea for him\",\"area\":\"longevity|fitness|nutrition|ayurveda|yoga|healthy homes\",\"brand\":\"longevity|healthy homes|both\",\"importance\":1-5}],\
 \"trends\":[{\"topic\":\"...\",\"area\":\"...\",\"momentum\":\"rising|steady|fading\",\"signal\":\"what in the items shows it\",\"urls\":[\"...\"]}],\
 \"content_patterns\":[\"what's working for longevity creators right now, from the social items\"],\
 \"ideas\":[{\"hook\":\"...\",\"format\":\"Reel|Carousel|Short|LinkedIn|YouTube\",\"based_on\":\"url\"}]}\n\
-Give 12-20 flashes sorted by importance, spread across the areas that have real news this week (don't pad an area with nothing new), 5-10 trends, 3-6 patterns, 8 ideas.";
+Mix the kinds — search trends and viral videos as well as research and news. Give 12-20 flashes sorted by importance, spread across the areas that have real news this week (don't pad an area with nothing new), 5-10 trends, 3-6 patterns, 8 ideas.";
 
 const SEARCH_ANALYST: &str = "You are the Trend Radar inside Creator Pulse, a tool for content creators. The user searched a \
 topic; you get the past week's raw items about it from research databases, trials, news, Instagram, YouTube and the web. \
 Use ONLY these items; every flash must cite the url of an item given, and skip items that are off-topic (a search word can \
 match unrelated things). Be careful with claims: say when a result is preliminary, a preprint, animal/cell work, opinion or \
 a single source. Reply with JSON only, this shape:\n\
-{\"flashes\":[{\"title\":\"<=90 chars\",\"summary\":\"2 sentences, plain English\",\"kind\":\"research|preprint|trial|news|social|web\",\
-\"url\":\"...\",\"evidence\":\"peer-reviewed|preprint|trial|news|social|opinion\",\"why_it_matters\":\"1 line\",\
+{\"flashes\":[{\"title\":\"<=90 chars\",\"summary\":\"2 sentences, plain English\",\"kind\":\"trend|viral|news|social|web|research|preprint|trial\",\
+\"url\":\"...\",\"evidence\":\"search trend|viral video|news|social|opinion|peer-reviewed|preprint|trial\",\"why_it_matters\":\"1 line\",\
 \"content_idea\":\"a hook or post idea about it\",\"area\":\"sub-topic\",\"importance\":1-5}],\
 \"trends\":[{\"topic\":\"...\",\"area\":\"...\",\"momentum\":\"rising|steady|fading\",\"signal\":\"what in the items shows it\",\"urls\":[\"...\"]}],\
 \"content_patterns\":[\"what's working for creators posting on this topic, from the social items\"],\
 \"ideas\":[{\"hook\":\"...\",\"format\":\"Reel|Carousel|Short|LinkedIn|YouTube|Thread\",\"based_on\":\"url\"}]}\n\
-Give up to 20 flashes, newest and most important first, 3-8 trends, 2-6 patterns, 6 ideas. If the items say little, return fewer.";
+Mix the kinds: what people search (Google Trends), what goes viral (YouTube Trending, social), news, and research — \
+don't let research crowd out the rest. Give up to 20 flashes, newest and most important first, 3-8 trends, 2-6 patterns, 6 ideas. If the items say little, return fewer.";
 
 /// Instagram hashtag from a free-text topic: letters and digits only, lowercase.
 fn hashtag(q: &str) -> String { q.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase() }
@@ -241,13 +290,25 @@ async fn run(dir: &Path, query: Option<&str>) -> Result<Value> {
         }
         None => (topics(&s), list(&s, "TRENDS_NEWS", DEFAULT_NEWS), list(&s, "TRENDS_HASHTAGS", DEFAULT_TAGS), list(&s, "TRENDS_YOUTUBE", DEFAULT_YT)),
     };
-    let (a, b, c, d, e, f, g) = tokio::join!(pubmed(&t), preprints(&t), trials(&t), news(&nq), instagram(dir, &tags), youtube(dir, &yq), web(dir, query));
+    let (a, b, c, d, e, f, g, h, i) = tokio::join!(pubmed(&t), preprints(&t), trials(&t), news(&nq), instagram(dir, &tags), youtube(dir, &yq), web(dir, query),
+        google_trends(query), youtube_viral(dir, query));
     let mut items = vec![];
     let mut sources = vec![];
-    for (name, r) in [("PubMed", a), ("bioRxiv/medRxiv", b), ("ClinicalTrials.gov", c), ("News", d), ("Instagram hashtags", e), ("YouTube", f), ("Wider web (AI search)", g)] {
+    for (name, r) in [("Google Trends", h), ("YouTube Trending", i), ("News", d), ("YouTube search", f), ("Instagram hashtags", e),
+                      ("Wider web + X (AI search)", g), ("PubMed", a), ("bioRxiv/medRxiv", b), ("ClinicalTrials.gov", c)] {
         match r {
             Ok(v) => { sources.push(json!({"name": name, "ok": true, "count": v.len()})); items.extend(v); }
-            Err(err) => sources.push(json!({"name": name, "ok": false, "error": err.to_string().chars().take(160).collect::<String>()})),
+            Err(err) => {
+                let e = err.to_string();
+                let (msg, fix) = if e.contains("Public Content Access") {
+                    ("Meta hasn't approved hashtag search for this app (needs 'Instagram Public Content Access' app review)".to_string(), "meta_review")
+                } else if e.contains("invalid_grant") || e.contains("youtube-login") {
+                    ("YouTube sign-in expired — sign in again".to_string(), "youtube_login")
+                } else if e.contains("Perplexity") {
+                    ("Connect Perplexity to search the wider web and X".to_string(), "connect_perplexity")
+                } else { (e.chars().take(160).collect(), "") };
+                sources.push(json!({"name": name, "ok": false, "error": msg, "fix": fix}))
+            }
         }
     }
     let now = Utc::now().with_timezone(&ist());
@@ -316,6 +377,15 @@ pub fn load_search(dir: &Path, query: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn trends_rss() {
+        let x = r#"<rss xmlns:ht="x"><channel><item><title>creatine</title><ht:approx_traffic>20,000+</ht:approx_traffic><pubDate>Wed, 23 Dec 2026 10:00:00 -0800</pubDate><ht:news_item><ht:news_item_title>Creatine for brain health</ht:news_item_title><ht:news_item_url>https://ex.com/n</ht:news_item_url></ht:news_item></item></channel></rss>"#;
+        let v = super::parse_trends_rss(x);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0]["traffic"], "20,000+");
+        assert_eq!(v[0]["news_url"], "https://ex.com/n");
+    }
+
     #[test]
     fn tags_and_slugs() {
         assert_eq!(super::hashtag("Cold plunge!"), "coldplunge");

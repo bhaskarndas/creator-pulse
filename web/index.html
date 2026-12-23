@@ -157,7 +157,12 @@
     <button class="btn" type="submit">Search</button>
   </form>
   <div class="tr-recent" id="tr-recent"></div>
-  <p class="muted" id="tr-about">Searches the past week of open research (PubMed, bioRxiv, medRxiv), clinical trials, world news, Instagram hashtag posts, YouTube, and the wider web including X through your web-search AI, then writes news flashes, trends and content ideas. <b>My watchlist</b> rescans your usual areas every 12 hours while the app is open.</p>
+  <p class="muted" id="tr-about">Searches Google Trends, YouTube's Trending chart, world news, YouTube and Instagram posts, the wider web and X (through your web-search AI), and open research and trials, then writes news flashes, trends and content ideas. <b>My watchlist</b> rescans your usual areas every 12 hours while the app is open.</p>
+  <div class="tr-status" id="tr-status"></div>
+  <section class="tr-now" id="tr-now" hidden>
+    <article class="card"><h2>🔥 Trending searches <span class="muted" id="tr-gt-note"></span></h2><div class="tr-chips" id="tr-gt"></div></article>
+    <article class="card"><h2>▶ Viral on YouTube</h2><ol class="tr-yt" id="tr-yt"></ol></article>
+  </section>
   <div class="tr-filters" id="tr-filters" role="group" aria-label="Filter"></div>
   <section class="tr-flashes" id="tr-flashes"></section>
   <section class="grid">
