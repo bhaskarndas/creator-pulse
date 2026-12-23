@@ -1,5 +1,6 @@
 // Creator Pulse — Trend Radar: search any topic, or follow your watchlist; news flashes, trends and content ideas.
 // Uses $, TAURI, openLink from app.js. Everything from the scan goes in as text, never as HTML.
+(() => {
 
 let TR = {};          // what's on screen
 let WATCH = {};       // my watchlist (default areas)
@@ -191,3 +192,4 @@ window.trendsSetup = async () => {
   if (local && stale()) setTimeout(() => scan(true), 20000);   // after Update now has had its turn
   if (local) setInterval(() => { if (stale()) scan(true); }, 30 * 60e3);
 };
+})();

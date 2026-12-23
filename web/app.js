@@ -65,8 +65,10 @@ function controls() {
   const sel = $('#month');
   sel.replaceChildren(...[...DATA.months].reverse().map((m) => new Option(label(m.month), m.month)));
   sel.value = state.month;
-  sel.onchange = () => { state.month = sel.value; render(); };
-  const handles = [...new Set(DATA.months.flatMap((m) => accountsOf(m).map((a) => a.username)))];
+  sel.onchange = () => { state.month = sel.value; controls(); render(); };
+  // handles of the month on screen (a renamed account shows under its name at the time)
+  const handles = [...new Set(accountsOf(monthObj(state.month)).map((a) => a.username))];
+  if (state.handle !== 'all' && !handles.includes(state.handle)) state.handle = 'all';
   const seg = $('#handles');
   const btn = (val, text) => {
     const b = document.createElement('button');
@@ -75,7 +77,7 @@ function controls() {
     b.onclick = () => { state.handle = val; controls(); render(); };
     return b;
   };
-  seg.replaceChildren(btn('all', 'Both'), ...handles.map((h) => btn(h, '@' + h)));
+  seg.replaceChildren(btn('all', handles.length === 2 ? 'Both' : 'All'), ...handles.map((h) => btn(h, '@' + h)));
 }
 
 function delta(cur, prev) {
