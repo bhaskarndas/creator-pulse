@@ -1,15 +1,16 @@
 //! Sign-in for the Creator Pulse app (desktop app and local server).
 //!
 //! Works today, with nothing to set up:
+//! * Passkey: Touch ID, Face ID, iCloud Keychain, Google Password Manager, Windows Hello or a phone.
+//!   Add one from Settings → Account once signed in; then sign in with no password. Only the public key
+//!   is stored (auth.json). Needs a browser at http://localhost (WebAuthn does not allow bare IPs).
 //! * Email + password: a local account; the password is stored only as an Argon2 hash in auth.json.
 //! * Google: reuses the YouTube OAuth client (YT_CLIENT_ID / YT_CLIENT_SECRET), scopes openid email profile.
 //!
 //! Switch on by adding keys to .env (each provider's own developer console; redirect URL
 //! http://127.0.0.1:8766/callback):
-//! * Microsoft  AUTH_MICROSOFT_CLIENT_ID / _SECRET
 //! * GitHub     AUTH_GITHUB_CLIENT_ID / _SECRET
 //! * LinkedIn   AUTH_LINKEDIN_CLIENT_ID / _SECRET   (a separate app with "Sign In with LinkedIn using OpenID Connect")
-//! * Facebook   AUTH_FACEBOOK_CLIENT_ID / _SECRET
 //! * Phone      TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_VERIFY_SID (Twilio Verify: SMS or WhatsApp codes)
 //! * Apple      needs an Apple Developer account and a signed client secret; listed, not enabled yet.
 //!
@@ -36,10 +37,8 @@ struct Provider { id: &'static str, name: &'static str, auth: &'static str, toke
 
 const PROVIDERS: &[Provider] = &[
     Provider { id: "google", name: "Google", auth: "https://accounts.google.com/o/oauth2/v2/auth", token: "https://oauth2.googleapis.com/token", user: "https://openidconnect.googleapis.com/v1/userinfo", scope: "openid email profile", key: "GOOGLE" },
-    Provider { id: "microsoft", name: "Microsoft", auth: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", token: "https://login.microsoftonline.com/common/oauth2/v2.0/token", user: "https://graph.microsoft.com/oidc/userinfo", scope: "openid email profile", key: "MICROSOFT" },
     Provider { id: "github", name: "GitHub", auth: "https://github.com/login/oauth/authorize", token: "https://github.com/login/oauth/access_token", user: "https://api.github.com/user", scope: "read:user user:email", key: "GITHUB" },
     Provider { id: "linkedin", name: "LinkedIn", auth: "https://www.linkedin.com/oauth/v2/authorization", token: "https://www.linkedin.com/oauth/v2/accessToken", user: "https://api.linkedin.com/v2/userinfo", scope: "openid profile email", key: "LINKEDIN" },
-    Provider { id: "facebook", name: "Facebook", auth: "https://www.facebook.com/v24.0/dialog/oauth", token: "https://graph.facebook.com/v24.0/oauth/access_token", user: "https://graph.facebook.com/me?fields=id,name,email", scope: "email public_profile", key: "FACEBOOK" },
 ];
 
 fn store_path(dir: &Path) -> PathBuf { dir.join("auth.json") }
@@ -118,11 +117,12 @@ pub fn status(dir: &Path, token: Option<&str>) -> Value {
     for p in PROVIDERS { methods.push(json!({"id": p.id, "name": p.name, "enabled": client(&s, p).is_some()})); }
     methods.push(json!({"id": "phone", "name": "Phone", "enabled": phone_ready(&s)}));
     methods.push(json!({"id": "apple", "name": "Apple", "enabled": false, "note": "needs an Apple Developer account"}));
-    methods.push(json!({"id": "passkey", "name": "Passkey", "enabled": false, "note": "coming later"}));
+    methods.insert(0, json!({"id": "passkey", "name": "Passkey", "enabled": true, "has_any": store["users"].as_array().is_some_and(|u| u.iter().any(|x| x["passkeys"].as_array().is_some_and(|p| !p.is_empty())))}));
     json!({
         "has_account": store["users"].as_array().is_some_and(|u| !u.is_empty()),
         "signed_in": user.is_some(),
-        "user": user.map(|u| json!({"name": u["name"], "email": u["email"], "role": u["role"], "methods": u["methods"]})),
+        "user": user.map(|u| json!({"name": u["name"], "email": u["email"], "role": u["role"], "methods": u["methods"],
+            "passkeys": u["passkeys"].as_array().map(|p| p.iter().map(|k| json!({"label": k["label"], "created": k["created"]})).collect::<Vec<_>>()).unwrap_or_default()})),
         "methods": methods,
     })
 }
@@ -263,8 +263,105 @@ pub async fn action(dir: &Path, name: &str, a: &Value) -> Result<Value> {
         "oauth" => oauth(dir, &st("provider")).await,
         "phone_start" => phone_start(dir, &st("number"), &st("channel")).await,
         "phone_verify" => phone_verify(dir, &st("number"), &st("code")).await,
+        "passkey_challenge" => passkey_challenge(dir, a["token"].as_str()),
+        "passkey_register" => passkey_register(dir, &st("token"), a),
+        "passkey_login" => passkey_login(dir, a),
         _ => bail!("unknown action"),
     }
+}
+
+// ---------- passkeys (WebAuthn, ES256) ----------
+// The page sends the browser's getPublicKey() (SPKI DER) and getAuthenticatorData(), so no CBOR is needed.
+
+use base64::{engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}, Engine};
+use sha2::{Digest, Sha256};
+
+fn b64u(s: &str) -> Result<Vec<u8>> {
+    URL_SAFE_NO_PAD.decode(s.trim_end_matches('=')).or_else(|_| STANDARD.decode(s)).map_err(|_| anyhow!("bad passkey data"))
+}
+
+/// A one-time challenge, kept for 5 minutes. For registration it is tied to the signed-in session.
+fn passkey_challenge(dir: &Path, token: Option<&str>) -> Result<Value> {
+    let mut store = load_store(dir);
+    let mut b = [0u8; 32];
+    getrandom::fill(&mut b).map_err(|e| anyhow!("no randomness: {e}"))?;
+    let ch = URL_SAFE_NO_PAD.encode(b);
+    let now = Utc::now();
+    if !store["challenges"].is_array() { store["challenges"] = json!([]); }
+    let list = store["challenges"].as_array_mut().unwrap();
+    list.retain(|c| c["expires"].as_str().is_some_and(|e| e > now.to_rfc3339().as_str()));
+    list.push(json!({"challenge": ch, "token": token, "expires": (now + Duration::minutes(5)).to_rfc3339()}));
+    let user = token.and_then(|t| {
+        let em = store["sessions"].as_array()?.iter().find(|x| x["token"].as_str() == Some(t))?["email"].clone();
+        store["users"].as_array()?.iter().find(|u| u["email"] == em).cloned()
+    });
+    save_store(dir, &store)?;
+    let exclude: Vec<Value> = user.as_ref().and_then(|u| u["passkeys"].as_array()).into_iter().flatten().map(|k| k["id"].clone()).collect();
+    Ok(json!({"challenge": ch, "rp_name": "Creator Pulse",
+        "user": user.map(|u| json!({"id": URL_SAFE_NO_PAD.encode(Sha256::digest(u["email"].as_str().unwrap_or("").as_bytes())), "name": u["email"], "display": u["name"]})),
+        "exclude": exclude}))
+}
+
+fn take_challenge(store: &mut Value, ch: &str) -> Option<Value> {
+    let now = Utc::now().to_rfc3339();
+    let list = store["challenges"].as_array_mut()?;
+    let i = list.iter().position(|c| c["challenge"].as_str() == Some(ch) && c["expires"].as_str().is_some_and(|e| e > now.as_str()))?;
+    Some(list.remove(i))
+}
+
+/// Checks clientDataJSON (type, challenge, origin on localhost) and authenticatorData (rpId hash, user present).
+fn check_client(store: &mut Value, client_b64: &str, auth: &[u8], kind: &str) -> Result<(Vec<u8>, Value)> {
+    let client = b64u(client_b64)?;
+    let cd: Value = serde_json::from_slice(&client).map_err(|_| anyhow!("bad passkey response"))?;
+    if cd["type"].as_str() != Some(kind) { bail!("wrong passkey response type"); }
+    let ch = cd["challenge"].as_str().unwrap_or("");
+    let pending = take_challenge(store, ch).ok_or_else(|| anyhow!("passkey request expired, try again"))?;
+    let origin = cd["origin"].as_str().unwrap_or("");
+    let host = origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://")).unwrap_or("").split(':').next().unwrap_or("");
+    if host != "localhost" { bail!("passkeys work at http://localhost, not {origin}"); }
+    if auth.len() < 37 || auth[..32] != Sha256::digest(host.as_bytes())[..] { bail!("passkey is for a different site"); }
+    if auth[32] & 0x01 == 0 { bail!("passkey needs you to confirm on the device"); }
+    Ok((client, pending))
+}
+
+fn signed(auth: &[u8], client: &[u8]) -> Vec<u8> { let mut m = auth.to_vec(); m.extend_from_slice(&Sha256::digest(client)); m }
+
+fn passkey_register(dir: &Path, token: &str, a: &Value) -> Result<Value> {
+    let mut store = load_store(dir);
+    let auth = b64u(a["authenticator_data"].as_str().unwrap_or(""))?;
+    let (_, pending) = check_client(&mut store, a["client_data"].as_str().unwrap_or(""), &auth, "webauthn.create")?;
+    if pending["token"].as_str() != Some(token) || token.is_empty() { bail!("sign in first, then add a passkey"); }
+    let email = store["sessions"].as_array().and_then(|l| l.iter().find(|x| x["token"].as_str() == Some(token))).map(|x| x["email"].clone())
+        .ok_or_else(|| anyhow!("sign in first, then add a passkey"))?;
+    if a["algorithm"].as_i64() != Some(-7) { bail!("this passkey uses an algorithm Creator Pulse doesn't support yet"); }
+    let der = b64u(a["public_key"].as_str().unwrap_or(""))?;
+    use p256::pkcs8::DecodePublicKey;
+    p256::ecdsa::VerifyingKey::from_public_key_der(&der).map_err(|_| anyhow!("unreadable passkey public key"))?;
+    let id = a["id"].as_str().unwrap_or("").to_string();
+    if id.is_empty() { bail!("passkey has no id"); }
+    let label = a["label"].as_str().filter(|l| !l.is_empty()).unwrap_or("Passkey").chars().take(60).collect::<String>();
+    let u = store["users"].as_array_mut().unwrap().iter_mut().find(|u| u["email"] == email).ok_or_else(|| anyhow!("account not found"))?;
+    if !u["passkeys"].is_array() { u["passkeys"] = json!([]); }
+    u["passkeys"].as_array_mut().unwrap().push(json!({"id": id, "public_key": URL_SAFE_NO_PAD.encode(&der), "label": label, "created": Utc::now().to_rfc3339()}));
+    if let Some(ms) = u["methods"].as_array_mut() { if !ms.iter().any(|m| m == "passkey") { ms.push(json!("passkey")); } }
+    save_store(dir, &store)?;
+    Ok(json!({"ok": true, "label": label}))
+}
+
+fn passkey_login(dir: &Path, a: &Value) -> Result<Value> {
+    let mut store = load_store(dir);
+    let auth = b64u(a["authenticator_data"].as_str().unwrap_or(""))?;
+    let (client, _) = check_client(&mut store, a["client_data"].as_str().unwrap_or(""), &auth, "webauthn.get")?;
+    let id = a["id"].as_str().unwrap_or("");
+    let (email, pk) = store["users"].as_array().into_iter().flatten()
+        .find_map(|u| u["passkeys"].as_array()?.iter().find(|k| k["id"].as_str() == Some(id)).map(|k| (u["email"].as_str().unwrap_or("").to_string(), k["public_key"].as_str().unwrap_or("").to_string())))
+        .ok_or_else(|| anyhow!("this passkey isn't registered here; sign in another way and add it in Settings → Account"))?;
+    use p256::ecdsa::{signature::Verifier, Signature, VerifyingKey};
+    use p256::pkcs8::DecodePublicKey;
+    let key = VerifyingKey::from_public_key_der(&b64u(&pk)?).map_err(|_| anyhow!("stored passkey is damaged"))?;
+    let sig = Signature::from_der(&b64u(a["signature"].as_str().unwrap_or(""))?).map_err(|_| anyhow!("bad passkey signature"))?;
+    key.verify(&signed(&auth, &client), &sig).map_err(|_| anyhow!("passkey signature didn't match"))?;
+    new_session(dir, &mut store, &email, "passkey")
 }
 
 #[cfg(test)]
@@ -284,6 +381,34 @@ mod tests {
         assert!(!raw.contains("correct horse"));
         super::logout(&d, &tok).unwrap();
         assert!(!super::status(&d, Some(&tok))["signed_in"].as_bool().unwrap());
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn passkey_round_trip() {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        use p256::ecdsa::{signature::Signer, Signature, SigningKey};
+        use p256::pkcs8::EncodePublicKey;
+        use sha2::{Digest, Sha256};
+        let d = std::env::temp_dir().join(format!("cp-pk-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(".env"), "").unwrap();
+        let tok = super::signup(&d, "B", "me@example.com", "correct horse").unwrap()["token"].as_str().unwrap().to_string();
+        let sk = SigningKey::from_slice(&[7u8; 32]).unwrap();
+        let der = sk.verifying_key().to_public_key_der().unwrap();
+        let mut auth = Sha256::digest(b"localhost").to_vec(); auth.extend_from_slice(&[0x05, 0, 0, 0, 1]);
+        let cd = |ch: &str, t: &str| URL_SAFE_NO_PAD.encode(format!(r#"{{"type":"{t}","challenge":"{ch}","origin":"http://localhost:8125"}}"#));
+        let ch = super::passkey_challenge(&d, Some(&tok)).unwrap()["challenge"].as_str().unwrap().to_string();
+        let reg = serde_json::json!({"id": "cred1", "public_key": URL_SAFE_NO_PAD.encode(der.as_bytes()), "algorithm": -7,
+            "authenticator_data": URL_SAFE_NO_PAD.encode(&auth), "client_data": cd(&ch, "webauthn.create")});
+        super::passkey_register(&d, &tok, &reg).unwrap();
+        let ch = super::passkey_challenge(&d, None).unwrap()["challenge"].as_str().unwrap().to_string();
+        let client = URL_SAFE_NO_PAD.decode(cd(&ch, "webauthn.get")).unwrap();
+        let sig: Signature = sk.sign(&super::signed(&auth, &client));
+        let login = serde_json::json!({"id": "cred1", "authenticator_data": URL_SAFE_NO_PAD.encode(&auth), "client_data": URL_SAFE_NO_PAD.encode(&client),
+            "signature": URL_SAFE_NO_PAD.encode(sig.to_der().as_bytes())});
+        assert!(super::passkey_login(&d, &login).unwrap()["ok"].as_bool().unwrap());
+        assert!(super::passkey_login(&d, &login).is_err(), "a challenge works once");
         std::fs::remove_dir_all(&d).ok();
     }
 }

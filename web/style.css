@@ -252,7 +252,9 @@ dialog#settings-dlg::backdrop{background:rgba(11,19,32,.45)}
 .ab{height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--fg);display:flex;align-items:center;justify-content:center;gap:8px;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
 .ab:hover{border-color:var(--royal)}
 .ab.apple{background:#000;color:#fff;border-color:#000}
-.ab.fb{background:#1877F2;color:#fff;border-color:#1877F2}
+.ab.pk{width:100%;height:48px;margin-bottom:10px;background:var(--navy);color:#fff;border-color:var(--navy);font-size:15px}
+.ab.wide{grid-column:1/-1}
+.row-btns{display:flex;gap:8px;flex-wrap:wrap}
 .ab.li{background:#0A66C2;color:#fff;border-color:#0A66C2}
 .ab.wa{border-color:#25D366;color:#0f6b3a;width:100%}
 .ab.off{opacity:.55}
