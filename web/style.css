@@ -276,3 +276,14 @@ dialog#settings-dlg::backdrop{background:rgba(11,19,32,.45)}
 @media (max-width:820px){.auth{flex-direction:column}.auth-brand{width:auto;padding:28px}.auth-pitch ul,.auth-brand small{display:none}.auth-pitch h1{font-size:28px}}
 
 #ai-pick{flex:1;min-width:220px;max-width:520px;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--fg);font:inherit;padding:0 10px}
+dialog#mfa-dlg{width:min(480px,94vw);border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);color:var(--fg);padding:18px 20px;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+dialog#mfa-dlg::backdrop{background:rgba(11,19,32,.45)}
+#mfa-dlg .auth-code{width:100%;margin:8px 0 10px}
+#mfa-dlg label{display:block;font-weight:600;margin-top:10px}
+.mfa-steps{padding-left:18px;margin:0 0 8px;line-height:1.5}
+.mfa-qr{display:flex;justify-content:center;margin:8px 0}
+.mfa-qr svg{width:200px;height:200px;background:#fff;border-radius:10px;padding:6px}
+.mfa-key{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center}
+.mfa-key code{font-size:13px;letter-spacing:.04em}
+.mfa-codes{display:grid;grid-template-columns:1fr 1fr;gap:6px 18px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px 16px;font-size:15px}
+.btn.sm{padding:4px 10px;font-size:12px}

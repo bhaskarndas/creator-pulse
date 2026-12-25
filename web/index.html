@@ -61,6 +61,15 @@
       </div>
       <p class="auth-msg" id="auth-pmsg" role="alert"></p>
     </section>
+    <section class="auth-card" id="auth-2fa" hidden>
+      <a href="#" id="auth-2fa-back">‹ Back</a>
+      <h2>Two-step verification</h2>
+      <p class="muted">Open your authenticator app and type the 6-digit code for Creator Pulse.</p>
+      <input id="auth-2fa-code" class="auth-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" aria-label="Authenticator code">
+      <button type="button" class="btn" id="auth-2fa-go">Verify and sign in</button>
+      <p class="muted"><a href="#" id="auth-2fa-alt">Use a backup code instead</a></p>
+      <p class="auth-msg" id="auth-2fa-msg" role="alert"></p>
+    </section>
   </div>
 </div>
 
@@ -233,6 +242,10 @@
       <div><b>Account</b><span class="muted" id="acct-who">Not signed in</span></div>
       <div class="row-btns"><button type="button" class="btn ghost" id="acct-pk">Add a passkey</button><button type="button" class="btn ghost" id="acct-out">Sign out</button></div>
     </div>
+    <div class="set-row" id="mfa-row">
+      <div><b>Two-step verification</b><span class="muted" id="mfa-who">Off. Add a code from an authenticator app at every sign-in.</span></div>
+      <div class="row-btns" id="mfa-btns"></div>
+    </div>
     <div class="set-row">
       <div><b>Appearance</b><span class="muted">Light, dark, or follow your Mac.</span></div>
       <div class="theme-pick" id="theme-pick" role="group" aria-label="Theme">
@@ -379,6 +392,30 @@
 </div>
 </div>
 
+<dialog id="mfa-dlg">
+  <form method="dialog" class="ask-head"><h2 id="mfa-title">Two-step verification</h2><button class="x" aria-label="Close">✕</button></form>
+  <div id="mfa-step-code" hidden>
+    <p class="muted" id="mfa-code-note"></p>
+    <input id="mfa-cur" class="auth-code" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit or backup code" aria-label="Current code">
+    <button type="button" class="btn" id="mfa-cur-go">Continue</button>
+  </div>
+  <div id="mfa-step-scan" hidden>
+    <ol class="mfa-steps">
+      <li>Open your authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Authy or Apple Passwords) and add an account.</li>
+      <li>Scan this QR code, or type the setup key.</li>
+    </ol>
+    <div class="mfa-qr" id="mfa-qr"></div>
+    <p class="mfa-key"><span class="muted">Setup key</span> <code id="mfa-key"></code> <button type="button" class="btn ghost sm" id="mfa-copy">Copy</button></p>
+    <label>3. Type the 6-digit code it shows<input id="mfa-new" class="auth-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••"></label>
+    <button type="button" class="btn" id="mfa-new-go">Turn on</button>
+  </div>
+  <div id="mfa-step-codes" hidden>
+    <p><b>Save these backup codes.</b> Each one works once, if your phone is lost or not at hand. They won't be shown again.</p>
+    <pre class="mfa-codes" id="mfa-codes"></pre>
+    <div class="row-btns"><button type="button" class="btn ghost" id="mfa-codes-copy">Copy</button><button type="button" class="btn ghost" id="mfa-codes-dl">Download .txt</button><button type="button" class="btn" id="mfa-done">I've saved them</button></div>
+  </div>
+  <p class="auth-msg" id="mfa-msg" role="alert"></p>
+</dialog>
 <dialog id="ask">
   <form method="dialog" class="ask-head"><h2>Ask AI about your social growth</h2><button class="x" aria-label="Close">✕</button></form>
   <p class="muted" id="ask-scope"></p>
