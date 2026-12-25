@@ -42,27 +42,33 @@ function aiCard(p) {
 }
 
 function aiCards() {
-  const q = ($('#ai-search').value || '').trim().toLowerCase();
-  const match = (p) => !q || (p.name + ' ' + p.note + ' ' + p.id).toLowerCase().includes(q);
-  const out = [];
-  const on = AI.providers.filter((p) => p.connected && match(p));
-  if (on.length) out.push(['Connected', on]);
+  // Connected AIs stay as cards; everything else is picked from one dropdown.
+  const on = AI.providers.filter((p) => p.connected);
+  const sel = $('#ai-pick');
+  const keep = sel.value;
+  const opts = [new Option(on.length ? 'Connect another AI…' : 'Choose an AI to connect…', '')];
   for (const [g, title] of AI_GROUPS) {
-    const ps = AI.providers.filter((p) => p.group === g && !p.connected && match(p));
-    if (ps.length) out.push([title, ps]);
+    const ps = AI.providers.filter((p) => p.group === g && !p.connected);
+    if (!ps.length) continue;
+    const og = document.createElement('optgroup'); og.label = title;
+    og.append(...ps.map((p) => new Option(`${p.name} — ${p.note}${p.oauth ? ' (sign in)' : ''}`, p.id)));
+    opts.push(og);
   }
+  sel.replaceChildren(...opts);
+  if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  const go = () => { const p = AI.providers.find((x) => x.id === sel.value); if (p) aiDialog(p); };
+  $('#ai-pick-go').onclick = go;
+  sel.onchange = go;
   const nodes = [];
-  for (const [title, ps] of out) {
-    nodes.push(Object.assign(document.createElement('h3'), { className: 'ai-group', textContent: title }));
+  if (on.length) {
+    nodes.push(Object.assign(document.createElement('h3'), { className: 'ai-group', textContent: 'Connected' }));
     const grid = Object.assign(document.createElement('div'), { className: 'ai-grid' });
-    grid.append(...ps.map(aiCard)); nodes.push(grid);
-  }
-  if (!nodes.length) nodes.push(Object.assign(document.createElement('p'), { className: 'muted', textContent: 'Not in the list — use “＋ Add your own AI” with its endpoint URL.' }));
+    grid.append(...on.map(aiCard)); nodes.push(grid);
+  } else nodes.push(Object.assign(document.createElement('p'), { className: 'muted', textContent: 'No AI connected yet. Pick one above: Google Gemini has a generous free tier, and OpenRouter needs only a sign-in.' }));
   $('#ai-grid').replaceChildren(...nodes);
 }
 window.aiCardsShow = async () => { await aiRefresh(); aiCards(); };
 document.addEventListener('DOMContentLoaded', () => {
-  $('#ai-search').addEventListener('input', aiCards);
   $('#ai-add-open').onclick = aiAddDialog;
 });
 

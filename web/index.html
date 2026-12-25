@@ -246,8 +246,9 @@
 
     <p class="muted">Connect any AI: sign in where the provider offers it, paste an API key for the rest, or point at a model running on this Mac. Anything not listed? <b>Add your own</b> — any endpoint that speaks the OpenAI, Anthropic or Gemini API. Keys stay in <code>.env</code> on this Mac and are never shown again. The default AI runs Ask, Analyse now and the Studio writers; you can switch per draft.</p>
     <div class="ai-bar">
-      <input id="ai-search" type="search" placeholder="Search AIs — e.g. Claude, Llama, Azure" aria-label="Search AIs">
-      <button class="btn" id="ai-add-open" type="button">＋ Add your own AI</button>
+      <select id="ai-pick" aria-label="Choose an AI to connect"></select>
+      <button class="btn" id="ai-pick-go" type="button">Connect</button>
+      <button class="btn ghost" id="ai-add-open" type="button">＋ Add your own AI</button>
     </div>
     <div id="ai-grid"></div>
   </main>
