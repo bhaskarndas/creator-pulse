@@ -18,7 +18,29 @@ function applyTheme() {
 }
 applyTheme();
 function settingsSetup() {
-  $('#settings-open').onclick = () => { location.hash = '#settings'; };
+  const menu = $('#set-menu'), opener = $('#settings-open');
+  const close = () => { menu.hidden = true; opener.setAttribute('aria-expanded', 'false'); };
+  opener.onclick = (e) => {
+    e.stopPropagation();
+    const open = menu.hidden;
+    if (open && window.mfaBadge) window.mfaBadge();
+    menu.hidden = !open; opener.setAttribute('aria-expanded', String(open));
+    if (open) menu.querySelector('button').focus();
+  };
+  document.addEventListener('click', (e) => { if (!menu.hidden && !menu.contains(e.target)) close(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { close(); opener.focus(); } });
+  for (const b of menu.querySelectorAll('button')) b.onclick = () => {
+    close();
+    if (b.dataset.act === 'signout') { const o = $('#acct-out'); if (o) o.click(); return; }
+    location.hash = '#settings';
+    setTimeout(() => {
+      const t = document.getElementById(b.dataset.go); if (!t) return;
+      t.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      t.classList.remove('flash'); void t.offsetWidth; t.classList.add('flash');
+      if (b.dataset.act === 'mfa') { const x = $('#mfa-btns button'); if (x) x.focus(); }
+      if (b.dataset.act === 'passkey') { const x = $('#acct-pk'); if (x) x.focus(); }
+    }, 80);
+  };
   for (const b of document.querySelectorAll('#theme-pick button')) b.onclick = () => {
     try { localStorage.setItem('cpTheme', b.dataset.theme); } catch (_) {}
     applyTheme(); showPage(page, true);

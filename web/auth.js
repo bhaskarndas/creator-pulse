@@ -113,6 +113,13 @@
   }
 
   // ----- two-step verification -----
+  window.mfaBadge = async () => {
+    const el = $('#set-mfa-badge'); if (!el) return;
+    try { ST = await call('status', { token: tok() }); } catch (_) {}
+    const m = ST && ST.signed_in && ST.user ? ST.user.mfa || {} : null;
+    el.textContent = m ? (m.enabled ? 'On' : 'Off') : '';
+    el.classList.toggle('on', !!(m && m.enabled));
+  };
   function mfaRow(s) {
     const who = $('#mfa-who'), btns = $('#mfa-btns'); if (!who || !btns) return;
     const m = s.signed_in && s.user ? s.user.mfa || {} : null;

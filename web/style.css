@@ -287,3 +287,12 @@ dialog#mfa-dlg::backdrop{background:rgba(11,19,32,.45)}
 .mfa-key code{font-size:13px;letter-spacing:.04em}
 .mfa-codes{display:grid;grid-template-columns:1fr 1fr;gap:6px 18px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px 16px;font-size:15px}
 .btn.sm{padding:4px 10px;font-size:12px}
+.set-menu-wrap{position:relative}
+.set-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:50;min-width:250px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 40px rgba(0,0,0,.25);padding:6px}
+.set-menu button{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:none;border:0;color:var(--fg);font:inherit;font-size:14px;padding:9px 12px;border-radius:8px;cursor:pointer}
+.set-menu button:hover,.set-menu button:focus-visible{background:var(--bg);outline:none}
+.set-menu hr{border:0;border-top:1px solid var(--line);margin:6px 4px}
+.set-badge{margin-left:auto;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--bg);color:var(--muted)}
+.set-badge.on{background:rgba(34,160,90,.15);color:#1f9d55}
+.set-row.flash{animation:setflash 1.4s ease}
+@keyframes setflash{0%,40%{box-shadow:0 0 0 2px var(--royal)}100%{box-shadow:0 0 0 0 transparent}}

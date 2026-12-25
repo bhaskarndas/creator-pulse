@@ -90,7 +90,18 @@
     </div>
     <button class="btn" id="ask-open" type="button">✦ Ask AI</button>
     <button class="btn ghost" id="tips-toggle" type="button" aria-pressed="true">Tips on</button>
-    <button class="btn ghost" id="settings-open" type="button" aria-label="Settings" title="Settings">⚙ Settings</button>
+    <div class="set-menu-wrap">
+      <button class="btn ghost" id="settings-open" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="set-menu" title="Settings">⚙ Settings ▾</button>
+      <div class="set-menu" id="set-menu" role="menu" hidden>
+        <button type="button" role="menuitem" data-go="acct-row">👤 Account</button>
+        <button type="button" role="menuitem" data-go="acct-row" data-act="passkey">🔑 Passkeys</button>
+        <button type="button" role="menuitem" data-go="mfa-row" data-act="mfa">🛡 Two-step verification <span class="set-badge" id="set-mfa-badge"></span></button>
+        <button type="button" role="menuitem" data-go="theme-row">◐ Appearance</button>
+        <button type="button" role="menuitem" data-go="ai-connections">✦ AI connections</button>
+        <hr>
+        <button type="button" role="menuitem" data-act="signout">↪ Sign out</button>
+      </div>
+    </div>
   </div>
 </header>
 
@@ -246,7 +257,7 @@
       <div><b>Two-step verification</b><span class="muted" id="mfa-who">Off. Add a code from an authenticator app at every sign-in.</span></div>
       <div class="row-btns" id="mfa-btns"></div>
     </div>
-    <div class="set-row">
+    <div class="set-row" id="theme-row">
       <div><b>Appearance</b><span class="muted">Light, dark, or follow your Mac.</span></div>
       <div class="theme-pick" id="theme-pick" role="group" aria-label="Theme">
         <button type="button" data-theme="light">☀ Light</button>
